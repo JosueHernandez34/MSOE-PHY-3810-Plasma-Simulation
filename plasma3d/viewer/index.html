@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plasma box explorer</title>
-<meta name="claude:search" content="Plasma box explorer: live 3D plasma model in a 2 cm gas box with two displays and a folding settings panel. Measure, optimize, validate: the equations behind each slider, Excel, Word and CSV data import, and a validation score of data against the model. Gas, plate voltage, pressure, tube pressure, membrane material and thickness, beam energy, sweeps with max, min and desired-value capture, the calculations behind the live values, theory-against-measurement graphs, and a skin dose teaching visual. All numbers are stand-ins.">
+<meta name="claude:search" content="Plasma box explorer: live 3D plasma model in a 2 cm gas box with two displays and a folding settings panel. Measure, optimize, validate: the equations behind each slider, Excel, Word and CSV data import, and a validation score of data against the model. Gas, plate voltage, pressure, tube pressure, membrane material and thickness, beam energy, sweeps with max, min and desired-value capture, the calculations behind the live values, theory-against-measurement graphs, and a skin dose teaching visual. All numbers are stand-ins. Output species: finds carbon and nitrogen features (N2, N2+, CN, C2, C, NO) in a measured spectrum of the output.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -197,6 +197,9 @@ table.data th { font-weight: 500; color: var(--ink-2); }
 .calc button { font-size: 12px; padding: 2px 8px; margin: 1px 0; }
 .calc.plan .cp span { font-size: 11.5px; color: var(--screen-ink-2); margin-right: 4px; text-transform: uppercase; letter-spacing: .04em; }
 table.data.wrap th { white-space: normal; vertical-align: bottom; }
+table.data.species th, table.data.species td { text-align: left; white-space: normal; vertical-align: top; }
+table.data.species td.v-clear, .v-likely { color: var(--ink); font-weight: 500; }
+table.data.species td.v-none, table.data.species td.v-outside, table.data.species td.v-gap { color: var(--ink-2); }
 table.data td.why { text-align: left; white-space: normal; color: var(--ink-2); }
 .v-agrees { color: #1e9e4a; } .v-shape, .v-trend, .v-few { color: #c98500; } .v-no { color: #d03b3b; }
 .calc .cp { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -344,6 +347,7 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
           <li>A membrane in front of the source acts through two numbers only, transmission and reach. Picking a material works them out from the Kanaya-Okayama range formulas for an electron beam; that is a closed-form estimate with stand-in material numbers, not a scattering calculation, and it does not settle what the lab's plume is.</li>
           <li>Only the argon transport and rate numbers come from the project's stand-in config. The other gases use textbook-style values typed from memory and argon's rate fits rescaled by threshold. Check every one before use (plasma3d/viewer/gases.js).</li>
           <li>Emission lines carry no transition strengths; brightness is relative.</li>
+          <li>No carbon or nitrogen chemistry. The "Output species" graphs do not predict them: they search your measured spectrum for a peak where each carrier is usually looked for. Those wavelengths are typed from memory and unchecked, a peak is counted from a multiple of the noise that is a proposal, and one feature alone is not an identification.</li>
           <li>Xe/Cl₂: the solver follows chlorine catching electrons, the Cl⁻ ions, and both routes to XeCl* (a xenon metastable meeting Cl₂; Xe⁺ and Cl⁻ joining), all with stand-in rate numbers typed from memory. Not modelled: chlorine being used up or split by the discharge, electrons knocked off Cl⁻ again, and cooling of the electrons by chlorine (the electron temperature is one fixed number). The 308 nm power is everything given off in the box, not what leaves a window.</li>
           <li>The solver is the same C++ code the checks verify (plasma3d/tests), compiled for the browser. Verified against known answers; not validated against an experiment.</li>
         </ul>
@@ -361,6 +365,7 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
 <script src="compare.js"></script>
 <script src="sheets.js"></script>
 <script src="validate.js"></script>
+<script src="species.js"></script>
 <script src="uv_lines.js"></script>
 <script src="skinmodel.js"></script>
 <script src="skin.js"></script>

@@ -40,7 +40,7 @@
     body = A.addSection('secCmp', 'Measured data', `
       <p class="small">Paste your numbers here; they are drawn as dots on the matching graph in the "Theory and data" group of either display. Orange lines are the model or a closed form. Nothing is uploaded: the data stays in this page.</p>
       <h3>Spectrum</h3>
-      <label class="f small">Spectrometer file (two columns: wavelength in nm, intensity)<input type="file" id="cSpecFile" accept=".csv,.txt,.tsv,.dat,text/plain"></label>
+      <label class="f small">Spectrometer file, text or Excel (two columns: wavelength in nm, intensity)<input type="file" id="cSpecFile" accept=".csv,.txt,.tsv,.dat,.xlsx,.xlsm,.ods,.docx,text/plain"></label>
       <textarea id="cSpec" placeholder="or paste: 696.5, 1200" aria-label="Measured spectrum: wavelength, intensity"></textarea>
       <div class="inline"><label class="f">Instrument resolution, FWHM (nm)<input type="text" id="cFwhm" inputmode="decimal"></label></div>
       <h3>Boltzmann plot</h3>
@@ -93,7 +93,19 @@
     $('cUseMax').addEventListener('click', () => { const c = captured(); if (c) useSpot(c.max); });
     $('cUseMin').addEventListener('click', () => { const c = captured(); if (c) useSpot(c.min); });
     $('cUseT').addEventListener('click', () => { const c = captured(); if (c) useSpot(c.hits[0] || c.near); });
-    $('cSpecFile').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { st.spec = t.slice(0, 400000); $('cSpec').value = st.spec.slice(0, 4000); A.invalidate(true); }); });
+    // The spectrometer file: plain text as it is; a spreadsheet or document through sheets.js (first table with two number columns).
+    $('cSpecFile').addEventListener('change', async e => {
+      const f = e.target.files[0]; if (!f) return;
+      let t;
+      try {
+        if (/\.(xlsx|xlsm|ods|docx)$/i.test(f.name) && typeof readTables === 'function') {
+          const tabs = (await readTables(f.name, new Uint8Array(await f.arrayBuffer()))).map(q => shapeTable(q.rows)).filter(q => q.data.length > 4 && q.headers.length >= 2);
+          if (!tabs.length) throw new Error('no table with two number columns in that file');
+          t = tabs[0].data.map(r => r[0] + ', ' + r[1]).join('\n');
+        } else t = await f.text();
+      } catch (err) { $('cProg').textContent = 'Could not read the spectrum: ' + err.message; return; }
+      st.spec = t.slice(0, 400000); $('cSpec').value = st.spec.slice(0, 4000); A.invalidate(true);
+    });
     $('cIVRun').addEventListener('click', () => {
       Object.assign(A.state.schedule.V, {on: true, shape: 'ramp', a: -150, b: 150, t0: 0, T: 6e-3, repeat: false});
       A.syncAll(); A.pushSetup(false); A.runWindow(0, 6e-3);
