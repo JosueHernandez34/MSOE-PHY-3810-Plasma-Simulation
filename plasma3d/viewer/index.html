@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plasma box explorer</title>
-<meta name="claude:search" content="Plasma box explorer: live 3D plasma model in a 2 cm gas box with two displays and a folding settings panel. Gas, plate voltage, pressure, tube pressure, membrane material and thickness, beam energy, sweeps with max, min and desired-value capture, the calculations behind the live values, theory-against-measurement graphs, and a skin dose teaching visual. All numbers are stand-ins.">
+<meta name="claude:search" content="Plasma box explorer: live 3D plasma model in a 2 cm gas box with two displays and a folding settings panel. Measure, optimize, validate: the equations behind each slider, Excel, Word and CSV data import, and a validation score of data against the model. Gas, plate voltage, pressure, tube pressure, membrane material and thickness, beam energy, sweeps with max, min and desired-value capture, the calculations behind the live values, theory-against-measurement graphs, and a skin dose teaching visual. All numbers are stand-ins.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -194,6 +194,14 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; }
 table.data { border-collapse: collapse; font-size: 12.5px; width: 100%; }
 table.data th, table.data td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.data th { font-weight: 500; color: var(--ink-2); }
+.calc button { font-size: 12px; padding: 2px 8px; margin: 1px 0; }
+.calc.plan .cp span { font-size: 11.5px; color: var(--screen-ink-2); margin-right: 4px; text-transform: uppercase; letter-spacing: .04em; }
+table.data.wrap th { white-space: normal; vertical-align: bottom; }
+table.data td.why { text-align: left; white-space: normal; color: var(--ink-2); }
+.v-agrees { color: #1e9e4a; } .v-shape, .v-trend, .v-few { color: #c98500; } .v-no { color: #d03b3b; }
+.calc .cp { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.small.warn { color: #9a6500; }
+#vPrev { margin: 6px 0; } #vPrev td, #vPrev th { white-space: normal; }
 .scroll { overflow-x: auto; }
 details > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
 .screen details > summary { color: var(--screen-ink-2); }
@@ -329,6 +337,7 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
       </div></details>
       <details id="secLimits"><summary>What this model leaves out</summary><div class="body">
         <ul class="limits">
+          <li>Validation only compares numbers: "agrees" means your data and the model match within the percentage you set, at the settings you ran. It does not show the stand-in rates are right, and it says nothing about settings you did not measure. The model is run with every setting other than the one in your data column held at its slider value.</li>
           <li>Electron temperature is one fixed number. There is no electron energy equation, so nothing slows ionization once it outruns the losses; the page pauses and says so when that happens.</li>
           <li>Field ionization is capped where the grid is too coarse for the avalanche. There is no secondary emission, so no self-sustained discharge and no real breakdown voltage.</li>
           <li>The sheath is not resolved: one cell is many Debye lengths wide.</li>
@@ -350,6 +359,8 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
 <script src="calc.js"></script>
 <script src="membrane.js"></script>
 <script src="compare.js"></script>
+<script src="sheets.js"></script>
+<script src="validate.js"></script>
 <script src="uv_lines.js"></script>
 <script src="skinmodel.js"></script>
 <script src="skin.js"></script>

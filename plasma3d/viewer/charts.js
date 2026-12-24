@@ -78,7 +78,7 @@ function makeScale(arr, kind) {
 // ---- SVG line chart --------------------------------------------------------------------
 // makeChart(host, opt) -> {update(data)}.
 //   opt:  height, xLog, yLog, xLabel, yLabel, endLabels, fx, fy (formatters), onClick(x), decades (log-y span shown)
-//   data: series [{name, color, dash, x[], y[], width}], xDomain, yDomain,
+//   data: series [{name, color, dash, x[], y[], width}] (points: true draws dots, with err[] as error bars), xDomain, yDomain,
 //         marks [{x, label, color, dash}] (vertical rules), cursor (x of a marker rule), note
 // Identity is never colour alone: a legend above (2+ series), and names at the line ends when endLabels is set.
 function makeChart(host, opt) {
@@ -138,7 +138,7 @@ function makeChart(host, opt) {
     const ends = [];
     for (const s of data.series) {
       if (s.points) {                    // measured points: dots, no line
-        for (let i = 0; i < s.x.length; i++) { const X = s.x[i], Y = s.y[i]; if (isFinite(Y) && X >= g.xs[0] && X <= g.xs[1] && (!opt.yLog || Y >= g.ys[0]) && (!opt.xLog || X > 0)) h += `<circle cx="${g.px(X).toFixed(1)}" cy="${g.py(Y).toFixed(1)}" r="3.5" style="fill:${s.color};stroke:var(--surface)" stroke-width="1.5"/>`; }
+        for (let i = 0; i < s.x.length; i++) { const X = s.x[i], Y = s.y[i]; if (isFinite(Y) && X >= g.xs[0] && X <= g.xs[1] && (!opt.yLog || Y >= g.ys[0]) && (!opt.xLog || X > 0)) h += (s.err && s.err[i] > 0 ? `<line x1="${g.px(X).toFixed(1)}" x2="${g.px(X).toFixed(1)}" y1="${g.py(Math.max(Y - s.err[i], g.ys[0])).toFixed(1)}" y2="${g.py(Math.min(Y + s.err[i], g.ys[1])).toFixed(1)}" style="stroke:${s.color}" stroke-width="1.5"/>` : '') + `<circle cx="${g.px(X).toFixed(1)}" cy="${g.py(Y).toFixed(1)}" r="3.5" style="fill:${s.color};stroke:var(--surface)" stroke-width="1.5"/>`; }
       } else h += `<path d="${path(s, g)}" fill="none" style="stroke:${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`;
       if (opt.endLabels) for (let i = s.x.length - 1; i >= 0; i--) if (isFinite(s.y[i]) && (!opt.yLog || s.y[i] > 0) && s.x[i] <= g.xs[1]) { ends.push({name: s.short || s.name, x: g.px(s.x[i]), y: Math.min(H - m.b, Math.max(m.t, g.py(Math.max(s.y[i], opt.yLog ? g.ys[0] : -Infinity)))), color: s.color}); break; }
     }

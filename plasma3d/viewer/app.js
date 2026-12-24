@@ -703,7 +703,7 @@ window.App = {
   state, FIELDS, PHYS, GRAPHS, addGraph, chartGraph, addSection, runWindow, on(name, f) { (listeners[name] = listeners[name] || []).push(f); }, onBoot(f) { bootHooks.push(f); },
   get S() { return S; }, get cur() { return cur; }, get frames() { return frames; }, get running() { return running; }, get replay() { return replay; }, get dose() { return dose; },
   set chips(f) { extraChips = f; },
-  shown, probeNumbers, lineIntensities, invalidate, setRunning, pushSetup, changed, syncAll, openSim, ctxOf, none, tOf, tDom, tCursor,
+  shown, probeNumbers, lineIntensities, invalidate, choose, setRunning, pushSetup, changed, syncAll, openSim, ctxOf, none, tOf, tDom, tCursor,
 };
 // Other files register their graphs before this runs (they are loaded after app.js, so wait for the page).
 window.addEventListener('DOMContentLoaded', () => { if (hot && hot.ready) hot.ready(boot); else boot((hot && hot.data) || {}); });

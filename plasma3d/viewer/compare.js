@@ -400,4 +400,7 @@
       ctx.cap.textContent = `Same settings, three grids, each run to 2 ms from a fresh start${gridRes.length < 3 ? ' (still running)' : ''}. The spread is the largest difference between grids relative to the finest one: treat a disagreement with data smaller than this as grid error, not physics.`;
     }};
   }});
+  // What validate.js needs from here: the control and result tables and the second copy of the solver.
+  A.cmp = {SW, QN, kOf, isLog, usable, runCase, pull, interp, scaleFit, parseTable,
+           lock() { if (busy) return false; busy = true; syncUse(); return true; }, unlock() { busy = false; syncUse(); }};
 })();
