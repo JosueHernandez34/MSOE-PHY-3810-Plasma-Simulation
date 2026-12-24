@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plasma box explorer</title>
-<meta name="claude:search" content="An interactive 3D plasma fluid simulation of a small gas box with a source and a powered plate, solved live in the browser. Two dark displays side by side each show one graph picked from a menu: the 3D view, a 2D slice, 1D lines, electron energy and speed distributions, emission lines, or recordings over time. A folding settings panel holds the gas, plate voltage, pressure, electron temperature, source window and time schedules. All numbers are stand-ins.">
+<meta name="claude:search" content="Plasma box explorer: live 3D plasma model in a 2 cm gas box with two displays and a folding settings panel. Gas, plate voltage, pressure, tube pressure, membrane material and thickness, beam energy, sweeps with max, min and desired-value capture, the calculations behind the live values, theory-against-measurement graphs, and a skin dose teaching visual. All numbers are stand-ins.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -286,12 +286,14 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
       <details open id="secSrc"><summary>Source and membrane</summary><div class="body">
         <div class="ctl"><div class="row"><label for="S0">Source strength</label><output id="S0Out"></output></div>
           <input type="range" id="S0" min="0" max="100" step="0.5" value="50"><small id="S0Note">Electron-ion pairs made per m³ per second at the entry spot.</small></div>
+        <div class="ctl"><div class="row"><label for="ptube">Tube pressure (source side)</label><output id="ptubeOut"></output></div>
+          <input type="range" id="ptube" min="0" max="110" step="1" value="20"><small>Pressure in the tube the source sits in, below the membrane. The box has its own pressure under Gas and plate.</small><small id="ptubeInfo"></small></div>
         <div class="ctl"><label for="membrane">Membrane the source passes through</label>
           <select id="membrane"></select><small id="membraneNote"></small></div>
         <div class="ctl" id="thickCtl"><div class="row"><label for="thick">Membrane thickness</label><output id="thickOut"></output></div>
           <input type="range" id="thick" min="0" max="100" step="0.5" value="43"></div>
         <div class="ctl" id="energyCtl"><div class="row"><label for="energy">Beam energy</label><output id="energyOut"></output></div>
-          <input type="range" id="energy" min="0.5" max="30" step="0.5" value="10"><small>Energy of the electrons arriving at the membrane. A stand-in until the source is characterised.</small></div>
+          <input type="range" id="energy" min="0.5" max="30" step="0.5" value="10"><small>Energy of the electrons travelling up the tube to the membrane. A stand-in until the source is characterised.</small></div>
         <div class="ctl"><div class="row"><label for="spot">Opening width</label><output id="spotOut"></output></div>
           <input type="range" id="spot" min="1" max="14" step="0.5" value="8"><small>Width of the window the source comes through, centred under the box.</small></div>
         <div class="ctl"><div class="row"><label for="reach">Plume reach</label><output id="reachOut"></output></div>
@@ -345,5 +347,8 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
 <script src="calc.js"></script>
 <script src="membrane.js"></script>
 <script src="compare.js"></script>
+<script src="uv_lines.js"></script>
+<script src="skinmodel.js"></script>
+<script src="skin.js"></script>
 </body>
 </html>

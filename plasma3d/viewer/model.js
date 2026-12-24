@@ -15,7 +15,9 @@
 //          hand, the stand-in case), 'none' (open aperture) or a key of MEMBRANES. For anything but
 //          'custom', reach and window are worked out by membraneOf() from thick (film thickness, m),
 //          energy (beam energy, keV) and the gas. spot = width of the opening the source comes through, m.
-const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, membrane: 'custom', thick: 100e-9, energy: 10, spot: 0.008,
+// ptube  = pressure in the tube the source sits in, on the vacuum side of the membrane, in mbar (1 mbar = 100 Pa).
+//          The lab reports getting it down to 1e-6 mbar. tubeLen = path of the beam in that tube, m (stand-in).
+const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, membrane: 'custom', thick: 100e-9, energy: 10, spot: 0.008, ptube: 1e-6, tubeLen: 0.10,
                   townsend: false, geometry: 'box', grid: 24, dt: 1e-5};
 
 // Films the source can pass through. EVERY NUMBER IS A STAND-IN typed from memory (density in g/cm3,
@@ -50,6 +52,20 @@ function membraneOf(P) {
   return out;
 }
 // The control values with reach and window filled in from the membrane (unchanged for 'custom').
+// The tube on the source side of the membrane: how much of the beam is scattered out by the gas left in it
+// before it reaches the membrane, and the pressure difference the membrane has to hold.
+//   n = p / (kB T),  mean free path = 1 / (n sigma),  share arriving = exp(-L / mean free path).
+// sigma is a STAND-IN typed from memory: 1e-20 m2 for argon at 1 keV, scaled as Z / E. Replace it.
+// A loss under 1 part in 100 000 is taken as none, so a good vacuum leaves the stand-in case untouched.
+const TUBE = {sigma1: 1e-20, T: 300};
+function tubeOf(P) {
+  const mbar = P.ptube === undefined ? 1e-6 : P.ptube, pPa = mbar * 100, L = P.tubeLen === undefined ? 0.10 : P.tubeLen, E = P.energy || 10;
+  const n = pPa / (1.380649e-23 * TUBE.T), sigma = TUBE.sigma1 * GAS_Z[P.gas] / 18 / E, mfp = 1 / Math.max(n * sigma, 1e-300);
+  const raw = Math.exp(-L / mfp), share = 1 - raw < 1e-5 ? 1 : Math.max(raw, 1e-6);
+  return {mbar, pPa, L, E, n, sigma, mfp, raw, share, dp: P.p - pPa};
+}
+// Share of the source strength that ends up in the box: lost in the tube, then at the membrane.
+const sourceShare = P => (P.window === undefined ? 1 : P.window) * tubeOf(P).share;
 function withMembrane(P) {
   if (!P.membrane || P.membrane === 'custom') return P;
   const m = membraneOf(P);
@@ -182,7 +198,7 @@ townsend_A_per_m_Pa   = ${P.townsend ? g.tA : 0}
 townsend_B_V_per_m_Pa = ${P.townsend ? g.tB : 0}
 
 [beam]
-S0_m3s       = ${num(P.S0 * (P.window === undefined ? 1 : P.window))}
+S0_m3s       = ${num(P.S0 * sourceShare(P))}
 x_center_m   = ${BOX_M / 2}
 sigma_x_m    = ${sigmaOf(P)}
 z_center_m   = ${BOX_M / 2}
@@ -196,4 +212,4 @@ lin_tol = 1e-9
 `;
 }
 
-if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM, MEMBRANES, membraneOf, withMembrane, koRange, sigmaOf};
+if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM, MEMBRANES, membraneOf, withMembrane, koRange, sigmaOf, tubeOf, sourceShare};

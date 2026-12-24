@@ -63,7 +63,7 @@
     }, cap: () => 'How the plate current and the ion dose in the top bar are put together from the particle flows the solver reports at the right-hand wall.'},
 
     solver: {label: 'The source and the solver', build(src) {
-      const P = src.applied, g = GASES[P.gas], a = src.at, k = A.probeNumbers(src), N = src.n, dx = BOX_M / N, sig = sigmaOf(P), share = P.window === undefined ? 1 : P.window;
+      const P = src.applied, g = GASES[P.gas], a = src.at, k = A.probeNumbers(src), N = src.n, dx = BOX_M / N, sig = sigmaOf(P), share = sourceShare(P);
       const tauD = K.eps0 / (K.e * k.mue * Math.max(src.peak, 1));
       return head('What is stepped, in every cell') +
         row('Particle balance (electrons, ions, metastables)', '∂n/∂t + ∇·Γ = S', `${N}³ = ${N * N * N} cells of ${n(dx * 1e3)} mm, time step ${n(P.dt * 1e6)} µs`, 'one implicit step per species') +
@@ -76,18 +76,24 @@
         (P.townsend ? head('Field ionization') + row('Townsend coefficient at the probe', 'α = A p exp(−B p ÷ E)', `${n(g.tA)} × ${n(P.p)} × exp(−${n(g.tB)} × ${n(P.p)} ÷ ${n(a.E)})`, `${n(g.tA * P.p * Math.exp(-g.tB * P.p / Math.max(a.E, 1e-9)))} pairs per metre of drift`) : '');
     }, cap: () => 'The equations the C++ solver steps (drift-diffusion with Scharfetter-Gummel fluxes, backward Euler, Poisson solved with the electron step) and the source term fed into them.'},
 
-    membrane: {label: 'The membrane', build(src) {
-      const P = src.applied, g = GASES[P.gas], m = membraneOf(P), f = m.film;
-      if (P.membrane === 'custom') return row('Membrane set by hand', 'reach and transmission come straight from their sliders', '', `reach ${n(P.reach * 1e3)} mm, transmission ${n(100 * P.window)} %`, 'pick a material under Source and membrane to have them worked out');
+    membrane: {label: 'The tube and the membrane', build(src) {
+      const P = src.applied, g = GASES[P.gas], m = membraneOf(P), f = m.film, tb = tubeOf(P);
+      const tube = head('In the tube, before the membrane') +
+        row('Gas left in the tube', 'n = p ÷ (k<sub>B</sub> T)', `${n(tb.mbar)} mbar = ${n(tb.pPa)} Pa ÷ (k<sub>B</sub> × 300 K)`, `${n(tb.n)} m⁻³`) +
+        row('How far an electron gets between collisions', 'λ = 1 ÷ (n σ)', `1 ÷ (${n(tb.n)} × ${n(tb.sigma)} m²)`, tb.mfp >= 1 ? `${n(tb.mfp)} m` : `${n(tb.mfp * 1e3)} mm`, 'σ is a stand-in: 10⁻²⁰ m² for argon at 1 keV, scaled as Z ÷ E') +
+        row('Share of the beam that reaches the membrane', 'exp( −L ÷ λ )', `exp( −${n(tb.L * 1e3)} mm ÷ λ )`, tb.share === 1 ? '100 %' : `${n(100 * tb.share)} %`, tb.share === 1 ? 'a loss under 1 part in 100 000 is taken as none' : 'the source strength is cut by this share') +
+        row('Pressure the membrane holds', 'Δp = p<sub>box</sub> − p<sub>tube</sub>', `${n(P.p)} Pa − ${n(tb.pPa)} Pa`, `${n(tb.dp)} Pa`, 'whether a film this thin survives it is not worked out here') +
+        head('At the membrane and in the box gas');
+      if (P.membrane === 'custom') return tube + row('Membrane set by hand', 'reach and transmission come straight from their sliders', '', `reach ${n(P.reach * 1e3)} mm, transmission ${n(100 * P.window)} %`, 'pick a material under Source and membrane to have them worked out');
       const gasRow = row('Density of the gas', 'ρ = p M ÷ (k<sub>B</sub> T)', `${n(P.p)} Pa × ${n(g.mass)} u ÷ (k<sub>B</sub> × 300 K)`, `${n(m.rhoGas)} g/cm³`) +
         row('Range of the beam in the gas', 'R = 0.0276 A E<sup>5/3</sup> ÷ (Z<sup>8/9</sup> ρ) µm', `0.0276 × ${n(g.mass)} × ${n(m.Eexit)}<sup>5/3</sup> ÷ (${GAS_Z[P.gas]}<sup>8/9</sup> × ${n(m.rhoGas)})`, `${n(m.Rgas * 1e3)} mm`) +
         row('Plume reach used by the model', 'reach = R ÷ 2', `${n(m.Rgas * 1e3)} mm ÷ 2`, `${n(m.reach * 1e3)} mm`, m.reach > BOX_M ? 'longer than the box: the beam crosses it almost unweakened' : 'the depth where the source has faded to 37 %');
-      if (!f) return row('Open aperture', 'nothing in the way', '', `transmission 100 %, energy ${n(m.E0)} keV`) + gasRow;
-      return row(`Range of a ${n(m.E0)} keV electron in ${f.name.replace(/ \(.*/, '').toLowerCase()}`, 'R = 0.0276 A E<sup>5/3</sup> ÷ (Z<sup>8/9</sup> ρ) µm', `0.0276 × ${n(f.A)} × ${n(m.E0)}<sup>5/3</sup> ÷ (${n(f.Z)}<sup>8/9</sup> × ${n(f.rho)} g/cm³)`, `${n(m.R * 1e6)} µm`, 'Kanaya-Okayama') +
+      if (!f) return tube + row('Open aperture', 'nothing in the way', '', `transmission 100 %, energy ${n(m.E0)} keV`) + gasRow;
+      return tube + row(`Range of a ${n(m.E0)} keV electron in ${f.name.replace(/ \(.*/, '').toLowerCase()}`, 'R = 0.0276 A E<sup>5/3</sup> ÷ (Z<sup>8/9</sup> ρ) µm', `0.0276 × ${n(f.A)} × ${n(m.E0)}<sup>5/3</sup> ÷ (${n(f.Z)}<sup>8/9</sup> × ${n(f.rho)} g/cm³)`, `${n(m.R * 1e6)} µm`, 'Kanaya-Okayama') +
         row('Thickness as a share of the range', 'y = t ÷ R', `${n(P.thick * 1e9)} nm ÷ ${n(m.R * 1e9)} nm`, `${n(m.y)}`) +
         row('Share of the beam that gets through', 'η = exp( −γ y ÷ (1 − y) ),  γ = 0.187 Z<sup>2/3</sup>', `exp( −${n(m.gamma)} × ${n(m.y)} ÷ ${n(1 - m.y)} )`, `${n(100 * m.eta)} %`) +
         row('Energy left on the far side', 'E<sub>out</sub> = E (1 − y)<sup>3/5</sup>', `${n(m.E0)} keV × ${n(1 - m.y)}<sup>3/5</sup>`, `${n(m.Eexit)} keV`) + gasRow;
-    }, cap: () => 'How the membrane choice turns into the two numbers the solver sees. Closed-form estimates for an electron beam with stand-in material numbers typed from memory: check them, and treat the result as a trend, not a prediction.'},
+    }, cap: () => 'How the tube pressure and the membrane choice turn into the numbers the solver sees. Closed-form estimates for an electron beam with stand-in material numbers typed from memory: check them, and treat the result as a trend, not a prediction.'},
   };
 
   A.addGraph('calc', {label: 'The calculations', group: 'Plasma', mount(ctx) {

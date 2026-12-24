@@ -114,6 +114,7 @@
     thick:  {label: 'Membrane thickness',   unit: 'nm',       min: 10,   max: 5000, a: 20,   b: 1000, k: 1e-9, log: true, needs: 'film'},
     energy: {label: 'Beam energy',          unit: 'keV',      min: 0.5,  max: 30,   a: 2,    b: 20,   needs: 'beam'},
     spot:   {label: 'Opening width',        unit: 'mm',       min: 1,    max: 14,   a: 2,    b: 12,   k: 1e-3},
+    ptube:  {label: 'Tube pressure',        unit: 'mbar',     min: 1e-8, max: 1000, a: 1e-6, b: 1,    log: true},
   };
   const QN = {current: ['Plate current', 'A'], ionflux: ['Ions reaching the plate', 'per cm² per second'], peak: ['Peak electron density', 'm⁻³'], centre: ['Electron density at the box centre', 'm⁻³'], meta: ['Metastable density at the box centre', 'm⁻³']};
   const kOf = key => SW[key].k || 1, clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v) || lo));

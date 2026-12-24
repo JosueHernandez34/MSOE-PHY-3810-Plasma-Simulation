@@ -205,7 +205,7 @@ addGraph('view3d', {label: '3D view', group: 'Plasma', mount(ctx) {
     const P = S.applied, n = S.dims[0], c = state.probe.map(v => (v + .5) / n);
     const mm = v => `${fmt(v * 1e3)} mm`, reach = Math.min(1, P.reach / BOX_M), film = MEMBRANES[P.membrane];
     const items = [['x', [1.07, 0, 0]], ['y', [0, 1.07, 0]], ['z', [0, 0, 1.07]], [`plate ${P.V > 0 ? '+' : ''}${fmt(P.V)} V`, [1, 1.06, .5], Math.abs(P.V) > 0 ? 'hot' : ''], ['probe', [c[0], c[1] + 0.07, c[2]], 'pr'],
-      ['source', [.5, UNDER.src - 0.09, .5]],
+      [`source tube ${SLIDERS.ptube.show(P.ptube).replace(/ \(.*/, '')}`, [.5, UNDER.src - 0.09, .5]],
       [P.membrane === 'none' ? 'open aperture' : film ? `${film.name.replace(/ \(.*/, '')} ${SLIDERS.thick.show(P.thick)} (drawn thicker)` : 'membrane (by hand)', [1.02, UNDER.top - 0.015, 1.02]]];
     if (state.dims) items.push([mm(BOX_M), [.5, 0, 1.16], 'dim'], [mm(BOX_M), [1.16, 0, .5], 'dim'], [mm(BOX_M), [-0.16, .5, 1], 'dim'],
       [`reach ${P.reach > BOX_M ? 'beyond the box' : mm(P.reach)}`, [.5 + P.spot / BOX_M / 2 + 0.14, reach, .5], 'dim'], [`opening ${mm(P.spot)}`, [.5, UNDER.bot - 0.03, .5 + P.spot / BOX_M / 2 + 0.2], 'dim']);
@@ -262,7 +262,7 @@ function lineGroups() {
   slab.push(...sq(UNDER.top, w0, w1), ...sq(UNDER.bot, w0, w1));
   if (film) for (let i = 1; i < 6; i++) { const t = w0 + (w1 - w0) * i / 6; slab.push(t, UNDER.top, w0, t, UNDER.top, w1); }      // hatch: the film spans the opening
   g.push({pts: slab, color: film ? [0.55, 0.8, 1, 0.8] : [1, 1, 1, 0.4]});
-  const beam = [], e0 = .5 - r * .45, e1 = .5 + r * .45, share = P.window === undefined ? 1 : P.window;
+  const beam = [], e0 = .5 - r * .45, e1 = .5 + r * .45, share = sourceShare(P);
   beam.push(...sq(UNDER.src, e0, e1));
   for (let i = 0; i < 9; i++) {                       // nine rays up to the membrane; the share that gets through carries on into the box
     const x = .5 + r * .55 * ((i % 3) - 1), z = .5 + r * .55 * (Math.floor(i / 3) - 1);
@@ -542,6 +542,7 @@ const SLIDERS = {
   thick:  {from: x => 10e-9 * Math.pow(500, x / 100), to: v => 100 * Math.log(v / 10e-9) / Math.log(500), show: v => v < 1e-6 ? `${fmt(v * 1e9)} nm` : `${fmt(v * 1e6)} µm`},
   energy: {from: x => +x, to: v => v, show: v => `${fmt(v)} keV`},
   spot:   {from: x => x / 1e3, to: v => v * 1e3, show: v => `${fmt(v * 1e3)} mm`},
+  ptube:  {from: x => 1e-8 * Math.pow(10, x / 10), to: v => 10 * Math.log10(v / 1e-8), show: v => `${fmt(v, 2)} mbar (${fmt(v * 100, 2)} Pa)`},
 };
 const COMPUTED = ['reach', 'window'];   // worked out from the membrane unless it is 'custom'
 const NOTES = {};
@@ -553,13 +554,18 @@ function syncControl(k) {
   if (note) { if (!(k in NOTES)) NOTES[k] = note.textContent; note.textContent = sched ? 'Following the schedule (see Schedule and run window).' : worked ? 'Worked out from the membrane, the beam energy and the gas.' : NOTES[k]; note.classList.toggle('sched', !!sched || worked); }
 }
 const fmtPlain = v => { const x = +(+v).toPrecision(6); return Math.abs(x) >= 1e6 ? x.toExponential().replace('e+', 'e') : String(x); };
+function syncTube() {
+  const P = state.params, tb = tubeOf(P), far = tb.mfp > 1e4 ? 'far longer than the tube' : tb.mfp >= 1 ? `${fmt(tb.mfp, 2)} m` : `${fmt(tb.mfp * 1e3, 2)} mm`;
+  $('ptubeInfo').textContent = `${tb.share === 1 ? 'No measurable loss' : fmt(100 * tb.share, 3) + ' % of the beam arrives'} over the ${fmt(tb.L * 1e3)} mm to the membrane (mean free path ${far}). The membrane holds ${fmt(Math.abs(tb.dp), 3)} Pa ${tb.dp >= 0 ? 'pushing into the tube' : 'pushing into the box'}.${tb.mbar > 1e-4 ? ' Electron sources generally need a better vacuum than this: check the limit of yours.' : ''}`;
+  $('ptubeInfo').classList.toggle('sched', tb.share < 1);
+}
 function syncAll() {
   for (const k of Object.keys(SLIDERS)) syncControl(k);
   const P = state.params, g = GASES[P.gas];
   document.querySelectorAll('input[name="gas"]').forEach(r => { r.checked = r.value === P.gas; });
   $('gasOut').textContent = `${g.name}, ionizes at ${g.Eiz} eV`;
   const mem = P.membrane, film = MEMBRANES[mem];
-  $('membrane').value = mem; $('thickCtl').hidden = !film; $('energyCtl').hidden = mem === 'custom';
+  $('membrane').value = mem; $('thickCtl').hidden = !film; syncTube();
   $('membraneNote').textContent = mem === 'custom' ? 'By hand: set the reach and the transmission yourself with the two sliders below.'
     : mem === 'none' ? 'Open aperture: everything gets through, and the reach is the range of the beam in the gas.'
     : `${film.name}: transmission and reach follow from its thickness and the beam energy (closed-form estimate, stand-in numbers).`;
@@ -624,7 +630,7 @@ function addSection(id, title, html) {
 }
 
 function wire() {
-  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); COMPUTED.forEach(syncControl); changed(false); });
+  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); COMPUTED.forEach(syncControl); syncTube(); changed(false); });
   $('membrane').innerHTML = `<option value="custom">By hand (reach and transmission sliders)</option><option value="none">None (open aperture)</option>` + Object.keys(MEMBRANES).map(k => `<option value="${k}">${MEMBRANES[k].name}</option>`).join('');
   $('membrane').addEventListener('change', e => { state.params.membrane = e.target.value; syncAll(); changed(false); });
   document.querySelectorAll('input[name="gas"]').forEach(r => r.addEventListener('change', () => { state.params.gas = r.value; state.sel = []; syncAll(); changed(true); }));
