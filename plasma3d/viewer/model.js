@@ -124,21 +124,33 @@ const movedEnough = (want, applied) => SCHEDULABLE.some(k => Math.abs(want[k] - 
 // with the activation energy rescaled by that gas's threshold. PLACEHOLDERS, all of them.
 // ---- Xenon with chlorine: light at 308 nm from XeCl*
 // cl2 = share of the gas that is Cl2 (0 = none). Only used with xenon. The lab used a Xe/Cl2 mix for 308 nm.
-// What is modelled: a xenon metastable meeting a Cl2 molecule makes XeCl* ("harpoon" reaction), which
-// either gives off a 308 nm photon or is knocked down first by xenon or chlorine. The solver gets the
-// metastable loss as one more reaction in its config; the light is worked out from its metastable density.
-// What is NOT modelled: chlorine catching electrons (attachment) and the Cl- ions that follows from it,
-// including the Xe+ + Cl- route to XeCl*. So too much chlorine never costs electrons here, which it would.
+// With chlorine the config gains a Cl- species and four reactions (the solver treats them; see
+// plasma3d/src/fluid3d.hpp and tests/check14_attachment.cpp):
+//   harpoon   Xe* + Cl2 => XeCl* + Cl          a xenon metastable meets Cl2            (makes 308 nm light)
+//   attach    e + Cl2   => Cl- + Cl            chlorine catches an electron
+//   ion_ion   Xe+ + Cl- => Xe* + Cl            two-body: the pair cancels into an excited xenon atom
+//   ion_ion3  Xe+ + Cl- + Xe => XeCl* + Xe     three-body: the pair makes XeCl*         (makes 308 nm light)
+// XeCl* either gives off a 308 nm photon or is knocked down first by xenon or chlorine. The config has only
+// xenon as the fixed gas, so reactions with Cl2 are written with Xe and their rate scaled by the share.
+// NOT modelled: chlorine being used up or split by the discharge, electrons knocked off Cl- again,
+// electron cooling by chlorine (the electron temperature is one fixed number), Xe2* and Xe2Cl*.
 // EVERY NUMBER IS A STAND-IN typed from memory (m3/s, 1/s, m6/s). Check them before use.
-const EXCIMER = {name: 'XeCl*', nm: 308, kh: 7e-16, Arad: 9.1e7, kqXe: 3e-17, kqCl2: 4e-16, k3: 1.5e-42};
+const EXCIMER = {name: 'XeCl*', nm: 308, kh: 7e-16, Arad: 9.1e7, kqXe: 3e-17, kqCl2: 4e-16, k3: 1.5e-42,
+                 katt: 2e-16, kii: 5e-14, K3: 8e-38, massCl: 35.45};
 const cl2Of = P => P.gas === 'Xe' ? Math.min(0.2, Math.max(0, P.cl2 || 0)) : 0;
 function excimerOf(P) {
   const x = cl2Of(P), ngas = P.p / (1.380649e-23 * 300), nXe = (1 - x) * ngas, nCl = x * ngas, X = EXCIMER;
   const quench = X.kqXe * nXe + X.kqCl2 * nCl + X.k3 * nXe * nXe, yieldR = X.Arad / (X.Arad + quench);
-  return {x, ngas, nXe, nCl, nuH: X.kh * nCl, quench, yieldR, perMeta: X.kh * nCl * yieldR, hv: 6.62607015e-34 * 299792458 / (X.nm * 1e-9)};
+  return {x, ngas, nXe, nCl, nuH: X.kh * nCl, nuA: X.katt * nCl, quench, yieldR, perMeta: X.kh * nCl * yieldR, perPair: x ? X.K3 * ngas * yieldR : 0,
+          hv: 6.62607015e-34 * 299792458 / (X.nm * 1e-9)};
 }
-// 308 nm light from the whole box, W, from the solver's metastable densities (n cells along each side).
-function excimerPower(P, nm, n) { const ex = excimerOf(P); if (!ex.x) return 0; let s = 0; for (let i = 0; i < nm.length; i++) s += nm[i]; return ex.perMeta * s * Math.pow(BOX_M / n, 3) * ex.hv; }
+// 308 nm light from the whole box, W, from the solver's densities (n cells along each side):
+// metastables meeting Cl2, plus Xe+ and Cl- pairs joining in a three-body collision.
+function excimerPower(P, nm, n, ni, ncl) {
+  const ex = excimerOf(P); if (!ex.x) return 0;
+  let s = 0; for (let i = 0; i < nm.length; i++) s += ex.perMeta * nm[i] + (ncl ? ex.perPair * ni[i] * ncl[i] : 0);
+  return s * Math.pow(BOX_M / n, 3) * ex.hv;
+}
 
 function rateSet(key, x) {
   const g = GASES[key], ar = GASES.Ar;
@@ -152,7 +164,11 @@ function rateSet(key, x) {
     {name: 'excitation', eq: `e + ${key}   => ${key}* + e  `, A: 2.48e-14, B: 0.33, E: Eex, dE: dEx},
     {name: 'step_ioniz', eq: `e + ${key}*  => ${key}+ + 2 e`, A: 6.8e-15,  B: 0.67, E: Est, dE: dStep},
     {name: 'quench',     eq: `e + ${key}*  => ${key} + e   `, A: 2.0e-16,  B: 0.0,  E: 0.0, dE: -dEx},
-  ].concat(!x ? [] : [{name: 'harpoon', eq: `${key}* + ${key} => 2 ${key}`, A: +(x * EXCIMER.kh).toPrecision(6), B: 0.0, E: 0.0, dE: 0.0}])
+  ].concat(!x ? [] : [
+    {name: 'harpoon',  eq: `${key}* + ${key} => 2 ${key}`,       A: +(x * EXCIMER.kh).toPrecision(6),   B: 0.0, E: 0.0, dE: 0.0},
+    {name: 'attach',   eq: `e + ${key} => Cl- + ${key}`,         A: +(x * EXCIMER.katt).toPrecision(6), B: 0.0, E: 0.0, dE: 0.0},
+    {name: 'ion_ion',  eq: `${key}+ + Cl- => ${key}*`,           A: EXCIMER.kii,                        B: 0.0, E: 0.0, dE: 0.0},
+    {name: 'ion_ion3', eq: `${key}+ + Cl- + ${key} => 2 ${key}`, A: EXCIMER.K3,                         B: 0.0, E: 0.0, dE: 0.0}])
    .map((r, i) => x && i < 2 ? Object.assign(r, {A: +(r.A * (1 - x)).toPrecision(6)}) : r);     // less xenon to hit when part of the gas is chlorine
 }
 const rateAt = (r, Te) => r.A * Math.pow(Te, r.B) * Math.exp(-r.E / Te);
@@ -182,7 +198,7 @@ n_outputs      = 100
 [species]
 ${k}   : charge=0  mass=${g.mass} fixed=1
 ${k}+  : charge=1  mass=${g.mass} n0=1.0e12
-${k}*  : charge=0  mass=${g.mass} n0=1.0e10
+${k}*  : charge=0  mass=${g.mass} n0=1.0e10${cl2Of(P) ? `\nCl-  : charge=0  mass=${EXCIMER.massCl} n0=0` : ''}
 
 [reactions]
 ${rx}
@@ -216,7 +232,7 @@ mu_e_m2Vs = ${num(g.mue_p / P.p)}
 mu_i_m2Vs = ${num(g.mui_p / P.p)}
 townsend_A_per_m_Pa   = ${P.townsend ? g.tA : 0}
 townsend_B_V_per_m_Pa = ${P.townsend ? g.tB : 0}
-
+${cl2Of(P) ? '# Cl- is a negative ion. The shared config reader only takes charge >= 0, so its charge is given here for the 3D model.\ncharge3d_Cl- = -1\n' : ''}
 [beam]
 S0_m3s       = ${num(P.S0 * sourceShare(P))}
 x_center_m   = ${BOX_M / 2}

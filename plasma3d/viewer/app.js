@@ -6,7 +6,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const PHYS = {e: 1.602176634e-19, me: 9.1093837e-31, eps0: 8.8541878128e-12, kB: 1.380649e-23, amu: 1.66053907e-27};
-const FIELD_KEYS = ['ne', 'ni', 'nm', 'phi', 'E', 'nu', 'beam'];
+const FIELD_KEYS = ['ne', 'ni', 'nm', 'phi', 'E', 'nu', 'beam', 'ncl'];
 const FIELDS = {
   ne:  {label: 'Electron density',   unit: 'm⁻³',     kind: 'log', lut: 'blue'},
   ni:  {label: 'Ion density',        unit: 'm⁻³',     kind: 'log', lut: 'orange'},
@@ -15,6 +15,7 @@ const FIELDS = {
   E:   {label: 'Electric field',     unit: 'V/m',     kind: 'log', lut: 'violet'},
   rho: {label: 'Net charge, ions minus electrons', unit: 'm⁻³', kind: 'div', lut: 'diverging'},
   src: {label: 'Ionization rate',    unit: 'm⁻³ s⁻¹', kind: 'log', lut: 'amber'},
+  ncl: {label: 'Cl⁻ ion density (needs Xe with Cl₂)', unit: 'm⁻³', kind: 'log', lut: 'amber'},
   uv:  {label: 'Light at 308 nm (needs Xe with Cl₂)', unit: 'photons m⁻³ s⁻¹', kind: 'log', lut: 'violet'},
 };
 const AXN = ['x', 'y', 'z'], SLICE_AXES = [[1, 2], [0, 2], [0, 1]];     // slice normal -> (across, up) axes
@@ -38,13 +39,14 @@ const emit = (name, arg) => (listeners[name] || []).forEach(f => f(arg));
 const ctxOf = P => ({gas: P.gas, Te: P.Te, ngas: P.p / (PHYS.kB * 300), ex: excimerOf(P)});
 // A field as an array, from a set of the solver's arrays (whole box, a slice or a line).
 function fieldArray(set, key, ctx) {
-  if (key === 'rho') { const o = new Float32Array(set.ne.length); for (let i = 0; i < o.length; i++) o[i] = set.ni[i] - set.ne[i]; return o; }
+  if (key === 'rho') { const o = new Float32Array(set.ne.length), c = set.ncl; for (let i = 0; i < o.length; i++) o[i] = set.ni[i] - set.ne[i] - (c ? c[i] : 0); return o; }
+  if (key === 'ncl' && !set.ncl) return new Float32Array(set.ne.length);
   if (key === 'src') {             // pairs made per m³ per second: source + field ionization + the two electron-impact routes
     const R = rateSet(ctx.gas, ctx.ex ? ctx.ex.x : 0), kiz = rateAt(R[0], ctx.Te), kst = rateAt(R[2], ctx.Te), o = new Float32Array(set.ne.length);
     for (let i = 0; i < o.length; i++) o[i] = set.beam[i] + set.ne[i] * (set.nu[i] + kiz * ctx.ngas + kst * set.nm[i]);
     return o;
   }
-  if (key === 'uv') { const o = new Float32Array(set.nm.length), k = ctx.ex ? ctx.ex.perMeta : 0; for (let i = 0; i < o.length; i++) o[i] = k * set.nm[i]; return o; }   // 308 nm photons per m³ per second
+  if (key === 'uv') { const o = new Float32Array(set.nm.length), k = ctx.ex ? ctx.ex.perMeta : 0, k2 = ctx.ex && set.ncl ? ctx.ex.perPair : 0; for (let i = 0; i < o.length; i++) o[i] = k * set.nm[i] + (k2 ? k2 * set.ni[i] * set.ncl[i] : 0); return o; }   // 308 nm photons per m³ per second
   return set[key];
 }
 // Relative brightness of each line at the probe: electrons x gas x exp(-upper level / Te). No transition strengths.
@@ -118,7 +120,7 @@ function onMessage(m) {
 // Everything the 2D view, the 1D view, the probe panel and the recording need from one snapshot.
 function extract(m) {
   const n = m.dims[0], [pi, pj, pk] = state.probe, nrm = state.normal, P = m.applied;
-  const set = {ne: m.n[0], ni: m.n[1], nm: m.n[2], phi: m.phi, E: m.E, nu: m.nu, beam: m.beam};
+  const set = {ne: m.n[0], ni: m.n[1], nm: m.n[2], phi: m.phi, E: m.E, nu: m.nu, beam: m.beam, ncl: m.n[3] || new Float32Array(m.n[0].length)};
   const idx = (i, j, k) => (k * n + j) * n + i, c = [pi, pj, pk];
   const fr = {t: m.time, applied: P, n, probe: c.slice(), normal: nrm, ngas: m.ngas, current: m.current[PLATE], ionRate: m.ionRate[PLATE],
               peak: m.max[0], limited: m.limited, dose, at: {}, line: [{}, {}, {}], slice: {}};
@@ -132,7 +134,7 @@ function extract(m) {
     fr.slice[key] = sl;
   }
   fr.lines = lineIntensities(P.gas, P.Te, fr.at.ne, m.ngas);
-  fr.uv = excimerPower(P, m.n[2], n);       // W of 308 nm light from the whole box (0 without chlorine)
+  fr.uv = excimerPower(P, m.n[2], n, m.n[1], m.n[3]);       // W of 308 nm light from the whole box (0 without chlorine)
   return fr;
 }
 const shown = () => (replay !== null && frames[replay]) ? frames[replay] : cur;
@@ -230,7 +232,7 @@ addGraph('view3d', {label: '3D view', group: 'Plasma', mount(ctx) {
   return {
     draw() {
       const F = FIELDS[state.field], P = S.applied, n = S.dims[0];
-      const arr = fieldArray({ne: S.n[0], ni: S.n[1], nm: S.n[2], phi: S.phi, E: S.E, nu: S.nu, beam: S.beam}, state.field, ctxOf(P)), sc = makeScale(arr, F.kind), u8 = new Uint8Array(arr.length);
+      const arr = fieldArray({ne: S.n[0], ni: S.n[1], nm: S.n[2], phi: S.phi, E: S.E, nu: S.nu, beam: S.beam, ncl: S.n[3]}, state.field, ctxOf(P)), sc = makeScale(arr, F.kind), u8 = new Uint8Array(arr.length);
       for (let i = 0; i < arr.length; i++) u8[i] = Math.round(255 * Math.min(1, Math.max(0, sc.norm(arr[i]))));
       f3 = {arr, sc, n, div: F.kind === 'div'};
       view.setField(u8, n); view.setLUT(LUTS[F.lut]);
@@ -341,7 +343,7 @@ lineGraph('line-dens', '1D line: densities', {yLog: true, yLabel: 'Density (m⁻
     const top = Math.max(...L.ne);
     out.push({name: 'lowest diffusion mode, sin(πx/L), scaled to the peak', short: 'diffusion mode', color: 'var(--ink-2)', dash: '5 4', width: 1.5, x, y: x.map(v => top * Math.sin(Math.PI * v / (BOX_M * 1e3)))});
   }
-  return out.concat([{name: 'electrons', color: 'var(--s1)', x, y: L.ne}, {name: `${g}⁺ ions`, short: 'ions', color: 'var(--s2)', x, y: L.ni}, {name: `${g}* metastables`, short: 'metastables', color: 'var(--s3)', x, y: L.nm}]);
+  return out.concat([{name: 'electrons', color: 'var(--s1)', x, y: L.ne}, {name: `${g}⁺ ions`, short: 'ions', color: 'var(--s2)', x, y: L.ni}, {name: `${g}* metastables`, short: 'metastables', color: 'var(--s3)', x, y: L.nm}]).concat(cl2Of(src.applied) ? [{name: 'Cl⁻ ions', short: 'Cl⁻', color: 'var(--t3)', x, y: L.ncl}] : []);
 }, (src, ax) => `Along ${AXN[ax]} through the probe (orange rule). Click the graph to move the probe.${state.closed ? ' Dashed: what plain diffusion to two absorbing walls would give; the source and the field pull the simulation away from it.' : ''}`);
 lineGraph('line-phi', '1D line: potential', {yLabel: 'Potential (V)'}, (src, L, x) => [{name: 'potential', color: 'var(--ink)', x, y: L.phi}], (src, ax) => `Potential along ${AXN[ax]} through the probe. The walls are held at their set voltages; the plasma sits a few electron temperatures above them.`);
 lineGraph('line-E', '1D line: electric field', {yLabel: 'Electric field (V/m)'}, (src, L, x) => [{name: 'field', color: 'var(--ink)', x, y: L.E}], (src, ax) => `Field strength along ${AXN[ax]} through the probe. It is largest next to the walls, where the sheath would be (one cell wide here, not resolved).`);
@@ -455,7 +457,7 @@ chartGraph('dens-t', 'Over time: probe densities', 'Over time', {yLog: true, yLa
   return {xDomain: tDom(t), cursor: tCursor(), series: [{name: 'electrons', color: 'var(--s1)', x: t, y: frames.map(f => f.at.ne)}, {name: `${g}⁺ ions`, short: 'ions', color: 'var(--s2)', x: t, y: frames.map(f => f.at.ni)}, {name: `${g}* metastables`, short: 'metastables', color: 'var(--s3)', x: t, y: frames.map(f => f.at.nm)}]};
 });
 chartGraph('uv-t', 'Over time: light at 308 nm', 'Over time', {yLabel: 'Light at 308 nm from the whole box (mW)', xLabel: 'time (ms)'}, (src, ctx) => {
-  const t = tOf(); if (!t.length) none(ctx); else ctx.cap.textContent = cl2Of(src.applied) ? 'Power given off at 308 nm by XeCl* in the whole box, in every direction. Stand-in rate numbers; chlorine catching electrons is not modelled.' : 'No 308 nm light: pick Xe and add chlorine under Gas and plate.';
+  const t = tOf(); if (!t.length) none(ctx); else ctx.cap.textContent = cl2Of(src.applied) ? 'Power given off at 308 nm by XeCl* in the whole box, in every direction. Stand-in rate numbers.' : 'No 308 nm light: pick Xe and add chlorine under Gas and plate.';
   return {xDomain: tDom(t), cursor: tCursor(), series: [{name: '308 nm light', color: 'var(--t1)', x: t, y: frames.map(f => (f.uv || 0) * 1e3)}]};
 });
 chartGraph('cur-t', 'Over time: plate current', 'Over time', {yLabel: 'Plate current (A)', xLabel: 'time (ms)'}, (src, ctx) => {
@@ -569,7 +571,7 @@ function syncMix() {
   $('gasOut').textContent = `${GASES[P.gas].name}${ex.x ? ' with Cl₂' : ''}, ionizes at ${GASES[P.gas].Eiz} eV`;
   $('cl2Info').textContent = !xe ? 'Pick Xe to add chlorine. With chlorine, xenon metastables make XeCl*, which gives off light at 308 nm.'
     : !ex.x ? 'No chlorine: no 308 nm light. Slide up for a Xe/Cl₂ mix.'
-    : `A xenon metastable now lasts about ${fmt(1e6 / ex.nuH, 2)} µs before it meets Cl₂ and makes XeCl*; ${fmt(100 * ex.yieldR, 3)} % of those give off a 308 nm photon. Chlorine catching electrons is not modelled, so too much chlorine costs nothing here.`;
+    : `A xenon metastable now lasts about ${fmt(1e6 / ex.nuH, 2)} µs before it meets Cl₂ and makes XeCl*; ${fmt(100 * ex.yieldR, 3)} % of those give off a 308 nm photon. Chlorine also catches electrons (one lasts about ${fmt(1e6 / ex.nuA, 2)} µs), which thins the plasma and makes Cl⁻ ions. Adding or removing chlorine restarts the plasma.`;
 }
 function syncTube() {
   const P = state.params, tb = tubeOf(P), far = tb.mfp > 1e4 ? 'far longer than the tube' : tb.mfp >= 1 ? `${fmt(tb.mfp, 2)} m` : `${fmt(tb.mfp * 1e3, 2)} mm`;

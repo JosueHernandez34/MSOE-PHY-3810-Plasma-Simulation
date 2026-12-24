@@ -85,9 +85,14 @@
         row('XeCl* made at the probe', 'ν n<sub>Xe*</sub>', `${n(ex.nuH)} × ${n(a.nm)}`, `${n(ex.nuH * a.nm)} per m³ per second`) +
         row('XeCl* knocked down before it shines', 'Q = k<sub>Xe</sub> n<sub>Xe</sub> + k<sub>Cl₂</sub> n<sub>Cl₂</sub> + k<sub>3</sub> n<sub>Xe</sub>²', `${n(X.kqXe * ex.nXe)} + ${n(X.kqCl2 * ex.nCl)} + ${n(X.k3 * ex.nXe * ex.nXe)}`, `${n(ex.quench)} per second`, 'the last term grows with pressure squared: it is what makes high pressure dim') +
         row('Share that gives off a photon', 'A ÷ (A + Q)', `${n(X.Arad)} ÷ (${n(X.Arad)} + ${n(ex.quench)})`, `${n(100 * ex.yieldR)} %`, `A = 1 ÷ ${n(1e9 / X.Arad)} ns, the time XeCl* takes to shine`) +
-        row('308 nm photons at the probe', 'ν n<sub>Xe*</sub> × share', `${n(ex.nuH * a.nm)} × ${n(ex.yieldR)}`, `${n(ex.perMeta * a.nm)} per m³ per second`) +
+        row('308 nm photons at the probe, this route', 'ν n<sub>Xe*</sub> × share', `${n(ex.nuH * a.nm)} × ${n(ex.yieldR)}`, `${n(ex.perMeta * a.nm)} per m³ per second`) +
+        head('Chlorine catching electrons, and the ion route') +
+        row('How often an electron is caught by Cl₂', 'ν<sub>a</sub> = k<sub>a</sub> n<sub>Cl₂</sub>', `${n(X.katt)} m³/s × ${n(ex.nCl)}`, `${n(ex.nuA)} per second`, `an electron lasts about ${n(1e6 / ex.nuA)} µs before it becomes a Cl⁻ ion; this is what makes too much chlorine cost plasma`) +
+        row('Cl⁻ ions at the probe', 'from the solver', '', `${n(a.ncl || 0)} m⁻³`, `beside ${n(a.ne)} electrons and ${n(a.ni)} Xe⁺: negative ions are held in the middle of the plasma`) +
+        row('Xe⁺ and Cl⁻ joining into XeCl* (needs a third atom)', 'K<sub>3</sub> n<sub>gas</sub> n<sub>+</sub> n<sub>−</sub>', `${n(X.K3)} m⁶/s × ${n(ex.ngas)} × ${n(a.ni)} × ${n(a.ncl || 0)}`, `${n(X.K3 * ex.ngas * a.ni * (a.ncl || 0))} per m³ per second`, 'grows with pressure; the two-body meeting instead gives an excited xenon atom back') +
+        row('308 nm photons at the probe, both routes', '(ν n<sub>Xe*</sub> + K<sub>3</sub> n<sub>gas</sub> n<sub>+</sub> n<sub>−</sub>) × share', '', `${n(ex.perMeta * a.nm + ex.perPair * a.ni * (a.ncl || 0))} per m³ per second`) +
         row('Light from the whole box', 'P = Σ over cells (photons × cell volume) × h c ÷ λ', `${N}³ cells of ${n(Math.pow(BOX_M / N, 3) * 1e9)} mm³, ${n(ex.hv / K.e)} eV a photon`, `${n((src.uv || 0) * 1e3)} mW`, 'given off in every direction; what leaves a window is less');
-    }, cap: () => 'How the 308 nm light is worked out from the solver\'s metastable density. Rate numbers are stand-ins typed from memory. Left out: chlorine catching electrons, Cl⁻ ions and the Xe⁺ + Cl⁻ route to XeCl*.'},
+    }, cap: () => 'How the 308 nm light is worked out from the solver\'s metastable and ion densities. Rate numbers are stand-ins typed from memory. Left out: chlorine being used up or split, electrons knocked off Cl⁻ again, and cooling of the electrons by chlorine.'},
 
     membrane: {label: 'The tube and the membrane', build(src) {
       const P = src.applied, g = GASES[P.gas], m = membraneOf(P), f = m.film, tb = tubeOf(P);

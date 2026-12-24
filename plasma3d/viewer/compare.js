@@ -114,7 +114,7 @@
     thick:  {label: 'Membrane thickness',   unit: 'nm',       min: 10,   max: 5000, a: 20,   b: 1000, k: 1e-9, log: true, needs: 'film'},
     energy: {label: 'Beam energy',          unit: 'keV',      min: 0.5,  max: 30,   a: 2,    b: 20,   needs: 'beam'},
     spot:   {label: 'Opening width',        unit: 'mm',       min: 1,    max: 14,   a: 2,    b: 12,   k: 1e-3},
-    cl2:    {label: 'Chlorine share',       unit: '%',        min: 0.01, max: 10,   a: 0.05, b: 5,    k: 0.01, log: true, needs: 'xe'},
+    cl2:    {label: 'Chlorine share',       unit: '%',        min: 1e-5, max: 10,   a: 1e-4, b: 5,    k: 0.01, log: true, needs: 'xe'},
     ptube:  {label: 'Tube pressure',        unit: 'mbar',     min: 1e-8, max: 1000, a: 1e-6, b: 1,    log: true},
   };
   const QN = {uv: ['Light at 308 nm', 'mW'], current: ['Plate current', 'A'], ionflux: ['Ions reaching the plate', 'per cm² per second'], peak: ['Peak electron density', 'm⁻³'], centre: ['Electron density at the box centre', 'm⁻³'], meta: ['Metastable density at the box centre', 'm⁻³']};
@@ -142,7 +142,7 @@
     });
   }
   const tidy = v => Math.abs(v) < 1e-60 ? 0 : v;       // a flow that has underflowed to nothing reads as 0
-  const pull = m => { const n = m.dims[0], c = n >> 1, i = (c * n + c) * n + c; return {uv: excimerPower(m.applied, m.n[2], n) * 1e3, current: tidy(m.current[1]), ionflux: tidy(m.ionRate[1] / (BOX_M * BOX_M * 1e4)), peak: m.max[0], centre: m.n[0][i], meta: m.n[2][i]}; };
+  const pull = m => { const n = m.dims[0], c = n >> 1, i = (c * n + c) * n + c; return {uv: excimerPower(m.applied, m.n[2], n, m.n[1], m.n[3]) * 1e3, current: tidy(m.current[1]), ionflux: tidy(m.ionRate[1] / (BOX_M * BOX_M * 1e4)), peak: m.max[0], centre: m.n[0][i], meta: m.n[2][i]}; };
   let sweep = null, gridRes = null;
   async function runSweep() {
     if (busy) return; busy = true; stopFlag = false;

@@ -31,7 +31,7 @@ plasma_target(plasma3d src/main3d.cpp)
 # The checks read config/ and fields2d.csv, so they run from the repository root.
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 enable_testing()
-foreach(chk check7_grid3d check8_poisson3d check9_transport3d check10_axisswap3d check11_reduce2d check12_mms3d check13_townsend)
+foreach(chk check7_grid3d check8_poisson3d check9_transport3d check10_axisswap3d check11_reduce2d check12_mms3d check13_townsend check14_attachment)
   plasma_target(${chk} tests/${chk}.cpp)
   add_test(NAME ${chk} COMMAND ${chk} WORKING_DIRECTORY ${REPO_ROOT})
 endforeach()

@@ -15,6 +15,17 @@
 //    stable and conservative, and for the limit of what the grid can resolve.
 //  * A spot source: the 2D beam (Gaussian in x, decaying in y) times a Gaussian in z.
 //    With sigma_z_m absent or <= 0 the source is uniform along z: the 2D beam exactly.
+//  * Negative ions (for example Cl- from electron attachment to chlorine): a species with
+//    charge < 0 drifts and diffuses like an ion at the gas temperature ([transport]
+//    mu_n_m2Vs, default mu_i). No config of the stand-in case has one. The frozen config
+//    reader refuses "charge=-1" (the 0D model gets n_e from neutrality), so a config file
+//    declares the species with charge=0 and gives its real charge to the 3D model alone:
+//        [transport]
+//        charge3d_Cl- = -1
+//  * Reactions that use up charge (attachment e + M => M-, recombination A+ + B- => ...)
+//    follow a second rule, described at reactions(): every species in the reaction gains or
+//    loses the identical number of events, so the box charge changes only through the walls.
+//    The stand-in reactions use up no charge, so they keep the 2D rule unchanged.
 //
 // Shared with 2D by including the frozen header, not copied: Transport, bernoulli(),
 // the phys2 constants, and the Config reader. Electron temperature is still a constant.
@@ -32,7 +43,9 @@ namespace p3 {
 
 // Assemble the implicit transport equation for ONE species on a given potential:
 //   (n_new - n_old)/dt + div(Gamma_SG(n_new)) + loss * n_new = src
-// src >= 0 (m^-3 s^-1). loss (1/s) is normally >= 0, which keeps the matrix an
+// src is normally >= 0 (m^-3 s^-1); a reaction that uses up charge makes it negative, by
+// less than nOld / dt (see Fluid3D::reactions), so the right-hand side stays positive.
+// loss (1/s) is normally >= 0, which keeps the matrix an
 // M-matrix so densities cannot go negative. A negative loss is a GAIN proportional
 // to n_new (field ionization); step() bounds it so the diagonal stays dominant.
 inline void assembleTransport(const Grid& g, const Transport& T, const Field& phi, double dt,
@@ -158,8 +171,11 @@ public:
             const Species& s = c_.species[i];
             if (s.fixed) continue;
             Transport t;
-            t.s = s.charge;
-            if (s.charge > 0) { t.D = mu_i * Tgas_V; t.VT = Tgas_V; if (ionIdx < 0) ionIdx = (int)tr.size(); }
+            const std::string qKey = "charge3d_" + s.name;      // 3D-only charge, see the header
+            const double charge = has("transport", qKey.c_str()) ? ex("transport", qKey.c_str(), 0) : s.charge;
+            t.s = charge;
+            if (charge > 0) { t.D = mu_i * Tgas_V; t.VT = Tgas_V; if (ionIdx < 0) ionIdx = (int)tr.size(); }
+            else if (charge < 0) { t.D = ex("transport", "mu_n_m2Vs", mu_i) * Tgas_V; t.VT = Tgas_V; }   // negative ion
             else {
                 t.D = 0;
                 for (const Wall& w : c_.walls) if (w.species == (int)i && !w.bohm) t.D = w.Dp / c_.pressure;
@@ -167,7 +183,7 @@ public:
             }
             speciesIdx.push_back((int)i);
             tr.push_back(t);
-            ne0 += s.charge * s.n0;   // electrons start neutralizing the initial ions
+            ne0 += charge * s.n0;     // electrons start neutralizing the initial ions
         }
         const int N = g.size();
         n.assign(tr.size(), Field(N, 0.0));
@@ -205,7 +221,19 @@ public:
 
     // Production and loss-frequency of every species from the config's reaction list
     // (same rule as Fluid2D::reactions; loss is a frequency so the step treats it implicitly).
-    void reactions(std::vector<Field>& P, std::vector<Field>& L) const {
+    //
+    // Second rule, for a reaction that USES UP charge (the electron or a charged evolved
+    // species ends with fewer than it started with: attachment, recombination). With the
+    // first rule its reactants would each lose a different amount in a step (each loss
+    // follows that species' own new density) and its products a third amount, so charge
+    // would appear or vanish while the plasma changes. Instead the number of events in
+    // the step is fixed once per cell,
+    //     a = R dt / (1 + R dt / m),   m = the scarcest reactant (density / number used),
+    // and every species gets its net count times a / dt as a plain source (negative for
+    // what is used up). a < m, so nothing is used up that is not there; for one reactant
+    // this is exactly the backward-Euler loss. Reactions sharing a reactant in a cell draw
+    // on what the earlier ones left.
+    void reactions(std::vector<Field>& P, std::vector<Field>& L, double dt) const {
         const int N = g.size();
         P.assign(n.size(), Field(N, 0.0));
         L.assign(n.size(), Field(N, 0.0));
@@ -217,14 +245,36 @@ public:
         // Rate coefficients k = A Te^B exp(-E/Te) depend only on the (constant) Te: once per call.
         std::vector<double> kRate;
         for (const Reaction& r : c_.reactions) kRate.push_back(r.A * std::pow(Te, r.B) * std::exp(-r.E / Te));
+        // Net count of every evolved species in each reaction, and whether it uses up charge.
+        std::vector<std::vector<int>> net(c_.reactions.size(), std::vector<int>(n.size(), 0));
+        std::vector<char> usesCharge(c_.reactions.size(), 0);
+        for (size_t ri = 0; ri < c_.reactions.size(); ++ri) {
+            for (const Term& t : c_.reactions[ri].reactants) { const int s = slot(t.species); if (s >= 0) net[ri][s] -= t.count; }
+            for (const Term& t : c_.reactions[ri].products)  { const int s = slot(t.species); if (s >= 0) net[ri][s] += t.count; }
+            for (size_t s = 0; s < n.size(); ++s) if (tr[s].s != 0 && net[ri][s] < 0) usesCharge[ri] = 1;
+        }
         auto power = [](double x, int count) { return count == 1 ? x : std::pow(x, count); };
+        std::vector<double> left(n.size());
         for (int cell = 0; cell < N; ++cell) {
             const double ne = std::max(n[0][cell], 0.0);
+            for (size_t s = 0; s < n.size(); ++s) left[s] = std::max(n[s][cell], 0.0);
             for (size_t ri = 0; ri < c_.reactions.size(); ++ri) {
                 const Reaction& r = c_.reactions[ri];
                 double rate = kRate[ri];
                 for (const Term& t : r.reactants) rate *= power(t.species < 0 ? ne : density(t.species, cell), t.count);
                 if (rate <= 0) continue;
+                if (usesCharge[ri]) {
+                    double m = 1e300;
+                    for (size_t s = 0; s < n.size(); ++s) if (net[ri][s] < 0) m = std::min(m, left[s] / -net[ri][s]);
+                    if (!(m > 0)) continue;
+                    const double a = rate * dt / (1.0 + rate * dt / m);
+                    for (size_t s = 0; s < n.size(); ++s) {
+                        if (net[ri][s] == 0) continue;
+                        P[s][cell] += net[ri][s] * a / dt;
+                        if (net[ri][s] < 0) left[s] += net[ri][s] * a;
+                    }
+                    continue;
+                }
                 for (const Term& t : r.reactants) {
                     const int s = slot(t.species);
                     if (s < 0) continue;
@@ -264,7 +314,7 @@ public:
 
         // 2. Sources and sinks from the reactions and the beam.
         std::vector<Field> P(n.size(), Field(N, 0.0)), L(n.size(), Field(N, 0.0));
-        if (reactionsOn) reactions(P, L);
+        if (reactionsOn) reactions(P, L, dt);
         if (beamOn) for (int c = 0; c < N; ++c) {
             P[0][c] += beam[c];
             if (ionIdx >= 0)  P[ionIdx][c]  += beam[c];
