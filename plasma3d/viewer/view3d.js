@@ -161,5 +161,6 @@ precision mediump float; uniform vec4 uC; out vec4 o; void main(){ o = uC; }`;
     setLook(o) { Object.assign(S, o); },
     setLines(groups) { S.groups = groups; },
     onChange(f) { onChange = f; }, onPick(f) { onPick = f; },
+    destroy() { const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); },
   };
 }

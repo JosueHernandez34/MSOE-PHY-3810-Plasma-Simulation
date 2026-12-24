@@ -137,7 +137,9 @@ function makeChart(host, opt) {
     }
     const ends = [];
     for (const s of data.series) {
-      h += `<path d="${path(s, g)}" fill="none" style="stroke:${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`;
+      if (s.points) {                    // measured points: dots, no line
+        for (let i = 0; i < s.x.length; i++) { const X = s.x[i], Y = s.y[i]; if (isFinite(Y) && X >= g.xs[0] && X <= g.xs[1] && (!opt.yLog || Y >= g.ys[0]) && (!opt.xLog || X > 0)) h += `<circle cx="${g.px(X).toFixed(1)}" cy="${g.py(Y).toFixed(1)}" r="3.5" style="fill:${s.color};stroke:var(--surface)" stroke-width="1.5"/>`; }
+      } else h += `<path d="${path(s, g)}" fill="none" style="stroke:${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`;
       if (opt.endLabels) for (let i = s.x.length - 1; i >= 0; i--) if (isFinite(s.y[i]) && (!opt.yLog || s.y[i] > 0) && s.x[i] <= g.xs[1]) { ends.push({name: s.short || s.name, x: g.px(s.x[i]), y: Math.min(H - m.b, Math.max(m.t, g.py(Math.max(s.y[i], opt.yLog ? g.ys[0] : -Infinity)))), color: s.color}); break; }
     }
     ends.sort((a, b) => a.y - b.y);
@@ -149,7 +151,7 @@ function makeChart(host, opt) {
     svg.setAttribute('aria-label', opt.title || opt.yLabel || 'chart');
     svg.innerHTML = h;
     legend.innerHTML = (opt.yLabel ? `<span class="ylabel">${esc(opt.yLabel)}</span>` : '') +
-      (data.series.length > 1 ? data.series.map(s => `<span class="key"><svg width="18" height="8"><line x1="1" x2="17" y1="4" y2="4" style="stroke:${s.color}" stroke-width="2.5" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/></svg>${esc(s.name)}</span>`).join('') : '');
+      (data.series.length > 1 ? data.series.map(s => `<span class="key"><svg width="18" height="8">${s.points ? `<circle cx="9" cy="4" r="3.5" style="fill:${s.color}"/>` : `<line x1="1" x2="17" y1="4" y2="4" style="stroke:${s.color}" stroke-width="2.5" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`}</svg>${esc(s.name)}</span>`).join('') : '');
     hover();
   }
   function hover() {
