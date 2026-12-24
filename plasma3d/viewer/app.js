@@ -15,6 +15,7 @@ const FIELDS = {
   E:   {label: 'Electric field',     unit: 'V/m',     kind: 'log', lut: 'violet'},
   rho: {label: 'Net charge, ions minus electrons', unit: 'm⁻³', kind: 'div', lut: 'diverging'},
   src: {label: 'Ionization rate',    unit: 'm⁻³ s⁻¹', kind: 'log', lut: 'amber'},
+  uv:  {label: 'Light at 308 nm (needs Xe with Cl₂)', unit: 'photons m⁻³ s⁻¹', kind: 'log', lut: 'violet'},
 };
 const AXN = ['x', 'y', 'z'], SLICE_AXES = [[1, 2], [0, 2], [0, 1]];     // slice normal -> (across, up) axes
 const CAP = 400;                       // snapshots kept in the recording
@@ -34,15 +35,16 @@ const listeners = {};
 const emit = (name, arg) => (listeners[name] || []).forEach(f => f(arg));
 
 // ---------------------------------------------------------------- physics for the read-outs
-const ctxOf = P => ({gas: P.gas, Te: P.Te, ngas: P.p / (PHYS.kB * 300)});
+const ctxOf = P => ({gas: P.gas, Te: P.Te, ngas: P.p / (PHYS.kB * 300), ex: excimerOf(P)});
 // A field as an array, from a set of the solver's arrays (whole box, a slice or a line).
 function fieldArray(set, key, ctx) {
   if (key === 'rho') { const o = new Float32Array(set.ne.length); for (let i = 0; i < o.length; i++) o[i] = set.ni[i] - set.ne[i]; return o; }
   if (key === 'src') {             // pairs made per m³ per second: source + field ionization + the two electron-impact routes
-    const R = rateSet(ctx.gas), kiz = rateAt(R[0], ctx.Te), kst = rateAt(R[2], ctx.Te), o = new Float32Array(set.ne.length);
+    const R = rateSet(ctx.gas, ctx.ex ? ctx.ex.x : 0), kiz = rateAt(R[0], ctx.Te), kst = rateAt(R[2], ctx.Te), o = new Float32Array(set.ne.length);
     for (let i = 0; i < o.length; i++) o[i] = set.beam[i] + set.ne[i] * (set.nu[i] + kiz * ctx.ngas + kst * set.nm[i]);
     return o;
   }
+  if (key === 'uv') { const o = new Float32Array(set.nm.length), k = ctx.ex ? ctx.ex.perMeta : 0; for (let i = 0; i < o.length; i++) o[i] = k * set.nm[i]; return o; }   // 308 nm photons per m³ per second
   return set[key];
 }
 // Relative brightness of each line at the probe: electrons x gas x exp(-upper level / Te). No transition strengths.
@@ -130,6 +132,7 @@ function extract(m) {
     fr.slice[key] = sl;
   }
   fr.lines = lineIntensities(P.gas, P.Te, fr.at.ne, m.ngas);
+  fr.uv = excimerPower(P, m.n[2], n);       // W of 308 nm light from the whole box (0 without chlorine)
   return fr;
 }
 const shown = () => (replay !== null && frames[replay]) ? frames[replay] : cur;
@@ -451,6 +454,10 @@ chartGraph('dens-t', 'Over time: probe densities', 'Over time', {yLog: true, yLa
   const t = tOf(), g = state.params.gas; if (!t.length) none(ctx); else ctx.cap.textContent = 'Densities at the probe point for every recorded snapshot. Drag the recording bar to replay an instant in the 2D and 1D graphs.';
   return {xDomain: tDom(t), cursor: tCursor(), series: [{name: 'electrons', color: 'var(--s1)', x: t, y: frames.map(f => f.at.ne)}, {name: `${g}⁺ ions`, short: 'ions', color: 'var(--s2)', x: t, y: frames.map(f => f.at.ni)}, {name: `${g}* metastables`, short: 'metastables', color: 'var(--s3)', x: t, y: frames.map(f => f.at.nm)}]};
 });
+chartGraph('uv-t', 'Over time: light at 308 nm', 'Over time', {yLabel: 'Light at 308 nm from the whole box (mW)', xLabel: 'time (ms)'}, (src, ctx) => {
+  const t = tOf(); if (!t.length) none(ctx); else ctx.cap.textContent = cl2Of(src.applied) ? 'Power given off at 308 nm by XeCl* in the whole box, in every direction. Stand-in rate numbers; chlorine catching electrons is not modelled.' : 'No 308 nm light: pick Xe and add chlorine under Gas and plate.';
+  return {xDomain: tDom(t), cursor: tCursor(), series: [{name: '308 nm light', color: 'var(--t1)', x: t, y: frames.map(f => (f.uv || 0) * 1e3)}]};
+});
 chartGraph('cur-t', 'Over time: plate current', 'Over time', {yLabel: 'Plate current (A)', xLabel: 'time (ms)'}, (src, ctx) => {
   const t = tOf(); if (!t.length) none(ctx); else ctx.cap.textContent = 'Net current into the right-hand plate. Positive when it collects more ions than electrons.';
   return {xDomain: tDom(t), cursor: tCursor(), series: [{name: 'plate current', color: 'var(--ink)', x: t, y: frames.map(f => f.current)}]};
@@ -505,6 +512,7 @@ function drawStatus() {
   const src = shown(), items = [
     ['Plasma time', `${fmt(src.t * 1e3)} ms`], ['Steps', String(S.steps)], ['Speed', stepMs ? `${fmt(stepMs, 2)} ms/step` : '–'],
     ['Plate current', `${fmt(src.current)} A`], ['Ion dose on plate', `${fmt(src.dose)} /cm²`], ['Peak electron density', `${fmt(src.peak)} m⁻³`]];
+  if (cl2Of(src.applied)) items.push(['Light at 308 nm', `${fmt((src.uv || 0) * 1e3)} mW`]);
   let h = items.map(([k, v]) => `<span class="readout">${k}<b>${v}</b></span>`).join('');
   if (replay !== null) h += `<span class="chip replay">Replaying a recorded snapshot</span>`;
   if (src.limited) h += `<span class="chip">Field ionization capped in ${src.limited} cells (grid too coarse there)</span>`;
@@ -542,6 +550,7 @@ const SLIDERS = {
   thick:  {from: x => 10e-9 * Math.pow(500, x / 100), to: v => 100 * Math.log(v / 10e-9) / Math.log(500), show: v => v < 1e-6 ? `${fmt(v * 1e9)} nm` : `${fmt(v * 1e6)} µm`},
   energy: {from: x => +x, to: v => v, show: v => `${fmt(v)} keV`},
   spot:   {from: x => x / 1e3, to: v => v * 1e3, show: v => `${fmt(v * 1e3)} mm`},
+  cl2:    {from: x => 0.1 * (x / 100) * (x / 100), to: v => 100 * Math.sqrt(v / 0.1), show: v => v > 0 ? `${fmt(v * 100, 2)} % (Xe : Cl₂ = ${fmt((1 - v) / v, 2)} : 1)` : 'none'},
   ptube:  {from: x => 1e-8 * Math.pow(10, x / 10), to: v => 10 * Math.log10(v / 1e-8), show: v => `${fmt(v, 2)} mbar (${fmt(v * 100, 2)} Pa)`},
 };
 const COMPUTED = ['reach', 'window'];   // worked out from the membrane unless it is 'custom'
@@ -554,6 +563,14 @@ function syncControl(k) {
   if (note) { if (!(k in NOTES)) NOTES[k] = note.textContent; note.textContent = sched ? 'Following the schedule (see Schedule and run window).' : worked ? 'Worked out from the membrane, the beam energy and the gas.' : NOTES[k]; note.classList.toggle('sched', !!sched || worked); }
 }
 const fmtPlain = v => { const x = +(+v).toPrecision(6); return Math.abs(x) >= 1e6 ? x.toExponential().replace('e+', 'e') : String(x); };
+function syncMix() {
+  const P = state.params, xe = P.gas === 'Xe', ex = excimerOf(P), el = $('cl2');
+  el.disabled = !xe; if (!xe) { $('cl2Out').textContent = 'xenon only'; }
+  $('gasOut').textContent = `${GASES[P.gas].name}${ex.x ? ' with Cl₂' : ''}, ionizes at ${GASES[P.gas].Eiz} eV`;
+  $('cl2Info').textContent = !xe ? 'Pick Xe to add chlorine. With chlorine, xenon metastables make XeCl*, which gives off light at 308 nm.'
+    : !ex.x ? 'No chlorine: no 308 nm light. Slide up for a Xe/Cl₂ mix.'
+    : `A xenon metastable now lasts about ${fmt(1e6 / ex.nuH, 2)} µs before it meets Cl₂ and makes XeCl*; ${fmt(100 * ex.yieldR, 3)} % of those give off a 308 nm photon. Chlorine catching electrons is not modelled, so too much chlorine costs nothing here.`;
+}
 function syncTube() {
   const P = state.params, tb = tubeOf(P), far = tb.mfp > 1e4 ? 'far longer than the tube' : tb.mfp >= 1 ? `${fmt(tb.mfp, 2)} m` : `${fmt(tb.mfp * 1e3, 2)} mm`;
   $('ptubeInfo').textContent = `${tb.share === 1 ? 'No measurable loss' : fmt(100 * tb.share, 3) + ' % of the beam arrives'} over the ${fmt(tb.L * 1e3)} mm to the membrane (mean free path ${far}). The membrane holds ${fmt(Math.abs(tb.dp), 3)} Pa ${tb.dp >= 0 ? 'pushing into the tube' : 'pushing into the box'}.${tb.mbar > 1e-4 ? ' Electron sources generally need a better vacuum than this: check the limit of yours.' : ''}`;
@@ -563,9 +580,9 @@ function syncAll() {
   for (const k of Object.keys(SLIDERS)) syncControl(k);
   const P = state.params, g = GASES[P.gas];
   document.querySelectorAll('input[name="gas"]').forEach(r => { r.checked = r.value === P.gas; });
-  $('gasOut').textContent = `${g.name}, ionizes at ${g.Eiz} eV`;
+  $('gasOut').textContent = `${g.name}${cl2Of(P) ? ' with Cl₂' : ''}, ionizes at ${g.Eiz} eV`;
   const mem = P.membrane, film = MEMBRANES[mem];
-  $('membrane').value = mem; $('thickCtl').hidden = !film; syncTube();
+  $('membrane').value = mem; $('thickCtl').hidden = !film; syncTube(); syncMix();
   $('membraneNote').textContent = mem === 'custom' ? 'By hand: set the reach and the transmission yourself with the two sliders below.'
     : mem === 'none' ? 'Open aperture: everything gets through, and the reach is the range of the beam in the gas.'
     : `${film.name}: transmission and reach follow from its thickness and the beam energy (closed-form estimate, stand-in numbers).`;
@@ -630,7 +647,7 @@ function addSection(id, title, html) {
 }
 
 function wire() {
-  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); COMPUTED.forEach(syncControl); syncTube(); changed(false); });
+  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); COMPUTED.forEach(syncControl); syncTube(); syncMix(); changed(false); });
   $('membrane').innerHTML = `<option value="custom">By hand (reach and transmission sliders)</option><option value="none">None (open aperture)</option>` + Object.keys(MEMBRANES).map(k => `<option value="${k}">${MEMBRANES[k].name}</option>`).join('');
   $('membrane').addEventListener('change', e => { state.params.membrane = e.target.value; syncAll(); changed(false); });
   document.querySelectorAll('input[name="gas"]').forEach(r => r.addEventListener('change', () => { state.params.gas = r.value; state.sel = []; syncAll(); changed(true); }));

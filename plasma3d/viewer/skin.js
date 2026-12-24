@@ -34,6 +34,7 @@
         <label class="f small">Window transmission (%)<input type="text" id="kTrans" inputmode="decimal"></label>
         <label class="f small">Dose limit for this band (mJ/cm²)<input type="text" id="kLimit" inputmode="decimal" placeholder="none"></label>
       </div>
+      <button type="button" id="kUse308">Take the 308 nm power from the plasma model</button>
       <p class="small">The power is a placeholder: the plasma model gives relative brightness only, so the device's measured optical power per band has to be typed in.</p>
       <label class="check"><input type="checkbox" id="kFollow"><span>Let the power follow the plasma's brightness. <span class="small">Scales the power by the model's total line brightness at the probe, relative to the moment this box was ticked.</span></span></label>
       <label class="check"><input type="checkbox" id="kHold"><span>Hold the exposure at the limit. <span class="small">Cuts the exposure time in this model so the band stays at its limit. It limits the model only, not real hardware.</span></span></label>
@@ -43,6 +44,8 @@
     bind('kBand', 'band'); bind('kPower', 'power', true); bind('kKind', 'kind'); bind('kArea', 'area', true); bind('kDist', 'dist', true); bind('kTime', 'time', true); bind('kTilt', 'tilt', true); bind('kTrans', 'trans', true);
     $('kLimit').value = st.limit; $('kLimit').addEventListener('input', e => { const ok = e.target.value.trim() === '' || isFinite(Number(e.target.value)); e.target.setAttribute('aria-invalid', String(!ok)); if (ok) { st.limit = e.target.value.trim(); A.invalidate(true); } });
     $('kFollow').checked = st.follow; $('kFollow').addEventListener('change', e => { st.follow = e.target.checked; st.ref = bright(); A.invalidate(true); });
+    $('kUse308').addEventListener('click', () => { const c = A.cur, w = c ? c.uv || 0 : 0; if (!(w > 0)) { $('kNote').textContent = 'The model gives no 308 nm light right now: pick Xe and add chlorine under Gas and plate, then run.'; return; }
+      st.band = 'NB'; st.kind = 'point'; st.power = +(w * 1e3).toPrecision(3); $('kBand').value = 'NB'; $('kKind').value = 'point'; $('kPower').value = st.power; A.invalidate(true); });
     $('kHold').checked = st.hold; $('kHold').addEventListener('change', e => { st.hold = e.target.checked; A.invalidate(true); });
     A.chips = () => { const n = now(); return n.over ? `<span class="chip">${n.held ? 'Skin model: exposure held at the band limit' : 'Skin model: band dose is over its limit'}</span>` : ''; };
     A.on('draw', () => { const n = now(), el = $('kNote'); if (!el || !$('secSkin').open) return;

@@ -17,7 +17,7 @@
 //          energy (beam energy, keV) and the gas. spot = width of the opening the source comes through, m.
 // ptube  = pressure in the tube the source sits in, on the vacuum side of the membrane, in mbar (1 mbar = 100 Pa).
 //          The lab reports getting it down to 1e-6 mbar. tubeLen = path of the beam in that tube, m (stand-in).
-const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, membrane: 'custom', thick: 100e-9, energy: 10, spot: 0.008, ptube: 1e-6, tubeLen: 0.10,
+const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, membrane: 'custom', thick: 100e-9, energy: 10, spot: 0.008, ptube: 1e-6, tubeLen: 0.10, cl2: 0,
                   townsend: false, geometry: 'box', grid: 24, dt: 1e-5};
 
 // Films the source can pass through. EVERY NUMBER IS A STAND-IN typed from memory (density in g/cm3,
@@ -122,18 +122,38 @@ const movedEnough = (want, applied) => SCHEDULABLE.some(k => Math.abs(want[k] - 
 
 // Rate fits k = A Te^B exp(-E/Te). Argon: the stand-in fits. Other gases: the same fits
 // with the activation energy rescaled by that gas's threshold. PLACEHOLDERS, all of them.
-function rateSet(key) {
+// ---- Xenon with chlorine: light at 308 nm from XeCl*
+// cl2 = share of the gas that is Cl2 (0 = none). Only used with xenon. The lab used a Xe/Cl2 mix for 308 nm.
+// What is modelled: a xenon metastable meeting a Cl2 molecule makes XeCl* ("harpoon" reaction), which
+// either gives off a 308 nm photon or is knocked down first by xenon or chlorine. The solver gets the
+// metastable loss as one more reaction in its config; the light is worked out from its metastable density.
+// What is NOT modelled: chlorine catching electrons (attachment) and the Cl- ions that follows from it,
+// including the Xe+ + Cl- route to XeCl*. So too much chlorine never costs electrons here, which it would.
+// EVERY NUMBER IS A STAND-IN typed from memory (m3/s, 1/s, m6/s). Check them before use.
+const EXCIMER = {name: 'XeCl*', nm: 308, kh: 7e-16, Arad: 9.1e7, kqXe: 3e-17, kqCl2: 4e-16, k3: 1.5e-42};
+const cl2Of = P => P.gas === 'Xe' ? Math.min(0.2, Math.max(0, P.cl2 || 0)) : 0;
+function excimerOf(P) {
+  const x = cl2Of(P), ngas = P.p / (1.380649e-23 * 300), nXe = (1 - x) * ngas, nCl = x * ngas, X = EXCIMER;
+  const quench = X.kqXe * nXe + X.kqCl2 * nCl + X.k3 * nXe * nXe, yieldR = X.Arad / (X.Arad + quench);
+  return {x, ngas, nXe, nCl, nuH: X.kh * nCl, quench, yieldR, perMeta: X.kh * nCl * yieldR, hv: 6.62607015e-34 * 299792458 / (X.nm * 1e-9)};
+}
+// 308 nm light from the whole box, W, from the solver's metastable densities (n cells along each side).
+function excimerPower(P, nm, n) { const ex = excimerOf(P); if (!ex.x) return 0; let s = 0; for (let i = 0; i < nm.length; i++) s += nm[i]; return ex.perMeta * s * Math.pow(BOX_M / n, 3) * ex.hv; }
+
+function rateSet(key, x) {
   const g = GASES[key], ar = GASES.Ar;
   const same = key === 'Ar', r4 = x => +x.toPrecision(4);
   const Eiz = same ? 17.44 : r4(17.44 * g.Eiz / ar.Eiz), Eex = same ? 12.78 : r4(12.78 * g.Eex / 11.56);
   const dStep = same ? 4.20 : r4(g.Eiz - g.Eex), Est = same ? 4.78 : r4(4.78 * dStep / 4.20);
   const dEx = same ? 11.56 : g.Eex;
+  x = x || 0;
   return [
     {name: 'ionization', eq: `e + ${key}   => ${key}+ + 2 e`, A: 2.34e-14, B: 0.59, E: Eiz, dE: g.Eiz},
     {name: 'excitation', eq: `e + ${key}   => ${key}* + e  `, A: 2.48e-14, B: 0.33, E: Eex, dE: dEx},
     {name: 'step_ioniz', eq: `e + ${key}*  => ${key}+ + 2 e`, A: 6.8e-15,  B: 0.67, E: Est, dE: dStep},
     {name: 'quench',     eq: `e + ${key}*  => ${key} + e   `, A: 2.0e-16,  B: 0.0,  E: 0.0, dE: -dEx},
-  ];
+  ].concat(!x ? [] : [{name: 'harpoon', eq: `${key}* + ${key} => 2 ${key}`, A: +(x * EXCIMER.kh).toPrecision(6), B: 0.0, E: 0.0, dE: 0.0}])
+   .map((r, i) => x && i < 2 ? Object.assign(r, {A: +(r.A * (1 - x)).toPrecision(6)}) : r);     // less xenon to hit when part of the gas is chlorine
 }
 const rateAt = (r, Te) => r.A * Math.pow(Te, r.B) * Math.exp(-r.E / Te);
 
@@ -146,7 +166,7 @@ function makeConfig(P0) {
   const P = withMembrane(P0);
   const g = GASES[P.gas], k = P.gas, plates = P.geometry === 'plates', side = plates ? 1 : 0;
   const num = x => String(+(+x).toPrecision(10));
-  const rx = rateSet(k).map(r => `${r.name.padEnd(13)} : ${r.eq} ; A=${r.A} B=${r.B} E=${r.E} dE=${r.dE}`).join('\n');
+  const rx = rateSet(k, cl2Of(P)).map(r => `${r.name.padEnd(13)} : ${r.eq} ; A=${r.A} B=${r.B} E=${r.E} dE=${r.dE}`).join('\n');
   return `# plasma3d config written by the viewer (plasma3d/viewer).
 # EVERY NUMBER IN THIS FILE IS A PLACEHOLDER: stand-in ${g.name.toLowerCase()}, not the lab's plasma,
 # not a model of the CNT beam plume, not to be quoted.
@@ -212,4 +232,4 @@ lin_tol = 1e-9
 `;
 }
 
-if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM, MEMBRANES, membraneOf, withMembrane, koRange, sigmaOf, tubeOf, sourceShare};
+if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM, MEMBRANES, membraneOf, withMembrane, koRange, sigmaOf, tubeOf, sourceShare, EXCIMER, cl2Of, excimerOf, excimerPower};

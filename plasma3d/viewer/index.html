@@ -275,6 +275,8 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
             <input type="radio" name="gas" id="gKr" value="Kr"><label for="gKr">Kr</label>
             <input type="radio" name="gas" id="gXe" value="Xe"><label for="gXe">Xe</label>
           </div><small>Changing the gas restarts the plasma.</small></div>
+        <div class="ctl"><div class="row"><label for="cl2">Chlorine in the mix (Cl₂)</label><output id="cl2Out"></output></div>
+          <input type="range" id="cl2" min="0" max="100" step="1" value="0"><small id="cl2Info"></small></div>
         <div class="ctl"><div class="row"><label for="V">Plate voltage</label><output id="VOut"></output></div>
           <input type="range" id="V" min="-500" max="500" step="5" value="0"><small id="VNote">On the right-hand wall (x = 20 mm). The other walls are grounded.</small></div>
         <div class="ctl"><div class="row"><label for="p">Pressure</label><output id="pOut"></output></div>
@@ -333,6 +335,7 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
           <li>A membrane in front of the source acts through two numbers only, transmission and reach. Picking a material works them out from the Kanaya-Okayama range formulas for an electron beam; that is a closed-form estimate with stand-in material numbers, not a scattering calculation, and it does not settle what the lab's plume is.</li>
           <li>Only the argon transport and rate numbers come from the project's stand-in config. The other gases use textbook-style values typed from memory and argon's rate fits rescaled by threshold. Check every one before use (plasma3d/viewer/gases.js).</li>
           <li>Emission lines carry no transition strengths; brightness is relative.</li>
+          <li>Xe/Cl₂: only the route from a xenon metastable and Cl₂ to XeCl* is modelled, with stand-in rate numbers. Chlorine catching electrons, the Cl⁻ ions and the Xe⁺ + Cl⁻ route are left out, so the model cannot find the chlorine share that is too much. The 308 nm power is everything given off in the box, not what leaves a window.</li>
           <li>The solver is the same C++ code the checks verify (plasma3d/tests), compiled for the browser. Verified against known answers; not validated against an experiment.</li>
         </ul>
       </div></details>

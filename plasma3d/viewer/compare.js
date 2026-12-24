@@ -98,7 +98,7 @@
       Object.assign(A.state.schedule.V, {on: true, shape: 'ramp', a: -150, b: 150, t0: 0, T: 6e-3, repeat: false});
       A.syncAll(); A.pushSetup(false); A.runWindow(0, 6e-3);
     });
-    $('cSwRun').addEventListener('click', () => { const bad = [st.swKey, st.swKey2].filter(k => SW[k] && !usable(k)); if (bad.length) { $('cProg').textContent = `${SW[bad[0]].label} has no effect with the membrane set as it is (${SW[bad[0]].needs === 'custom' ? 'it is worked out from the membrane: choose "By hand"' : SW[bad[0]].needs === 'film' ? 'pick a membrane material first' : 'pick a membrane material or the open aperture first'}).`; return; } runSweep(); syncUse(); });
+    $('cSwRun').addEventListener('click', () => { const bad = [st.swKey, st.swKey2].filter(k => SW[k] && !usable(k)); if (bad.length) { $('cProg').textContent = `${SW[bad[0]].label} has no effect with the membrane set as it is (${SW[bad[0]].needs === 'xe' ? 'chlorine is only modelled with xenon: pick Xe' : SW[bad[0]].needs === 'custom' ? 'it is worked out from the membrane: choose "By hand"' : SW[bad[0]].needs === 'film' ? 'pick a membrane material first' : 'pick a membrane material or the open aperture first'}).`; return; } runSweep(); syncUse(); });
     $('cGridRun').addEventListener('click', runGrid);
   });
 
@@ -114,16 +114,17 @@
     thick:  {label: 'Membrane thickness',   unit: 'nm',       min: 10,   max: 5000, a: 20,   b: 1000, k: 1e-9, log: true, needs: 'film'},
     energy: {label: 'Beam energy',          unit: 'keV',      min: 0.5,  max: 30,   a: 2,    b: 20,   needs: 'beam'},
     spot:   {label: 'Opening width',        unit: 'mm',       min: 1,    max: 14,   a: 2,    b: 12,   k: 1e-3},
+    cl2:    {label: 'Chlorine share',       unit: '%',        min: 0.01, max: 10,   a: 0.05, b: 5,    k: 0.01, log: true, needs: 'xe'},
     ptube:  {label: 'Tube pressure',        unit: 'mbar',     min: 1e-8, max: 1000, a: 1e-6, b: 1,    log: true},
   };
-  const QN = {current: ['Plate current', 'A'], ionflux: ['Ions reaching the plate', 'per cm² per second'], peak: ['Peak electron density', 'm⁻³'], centre: ['Electron density at the box centre', 'm⁻³'], meta: ['Metastable density at the box centre', 'm⁻³']};
+  const QN = {uv: ['Light at 308 nm', 'mW'], current: ['Plate current', 'A'], ionflux: ['Ions reaching the plate', 'per cm² per second'], peak: ['Peak electron density', 'm⁻³'], centre: ['Electron density at the box centre', 'm⁻³'], meta: ['Metastable density at the box centre', 'm⁻³']};
   const kOf = key => SW[key].k || 1, clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v) || lo));
   const isLog = (key, a, b) => !!SW[key].log || (a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) >= 20);
   function axisOf(key, a, b, n) {
     const lo = SW[key].min, hi = SW[key].max, c = v => Math.min(hi, Math.max(lo, v)); a = c(a); b = c(b);
     return Array.from({length: n}, (_, i) => isLog(key, a, b) ? a * Math.pow(b / a, i / (n - 1)) : a + (b - a) * i / (n - 1));
   }
-  const usable = key => { const need = SW[key].needs, mem = A.state.params.membrane; return !need || (need === 'custom' ? mem === 'custom' : need === 'film' ? !!MEMBRANES[mem] : mem !== 'custom'); };
+  const usable = key => { const need = SW[key].needs, mem = A.state.params.membrane; return !need || (need === 'xe' ? A.state.params.gas === 'Xe' : need === 'custom' ? mem === 'custom' : need === 'film' ? !!MEMBRANES[mem] : mem !== 'custom'); };
 
   let side = null, sideSeq = 1000, waiting = null, busy = false, stopFlag = false;
   // Run one case on the side solver: from a fresh start (t = null) or carrying the plasma on from time t, for `dur` seconds.
@@ -141,7 +142,7 @@
     });
   }
   const tidy = v => Math.abs(v) < 1e-60 ? 0 : v;       // a flow that has underflowed to nothing reads as 0
-  const pull = m => { const n = m.dims[0], c = n >> 1, i = (c * n + c) * n + c; return {current: tidy(m.current[1]), ionflux: tidy(m.ionRate[1] / (BOX_M * BOX_M * 1e4)), peak: m.max[0], centre: m.n[0][i], meta: m.n[2][i]}; };
+  const pull = m => { const n = m.dims[0], c = n >> 1, i = (c * n + c) * n + c; return {uv: excimerPower(m.applied, m.n[2], n) * 1e3, current: tidy(m.current[1]), ionflux: tidy(m.ionRate[1] / (BOX_M * BOX_M * 1e4)), peak: m.max[0], centre: m.n[0][i], meta: m.n[2][i]}; };
   let sweep = null, gridRes = null;
   async function runSweep() {
     if (busy) return; busy = true; stopFlag = false;
@@ -307,6 +308,8 @@
       let note = `${QN[q][0]} against ${X.label.toLowerCase()}${sweep.ky ? ` at ${SW[sweep.ky].label.toLowerCase()} ${fmt(sweep.ys[j])} ${SW[sweep.ky].unit}` : ''}: ${sweep.done} of ${sweep.total} steps done, ${fmt(sweep.settle * 1e3)} ms of settling each.`;
       if (c.failed) note += ` ${c.failed} step${c.failed > 1 ? 's' : ''} failed (ionization ran away) and ${c.failed > 1 ? 'are' : 'is'} left out.`;
       if (c.max) note += ` Largest ${fmt(c.max.v)} at ${where(c.max)}; smallest ${fmt(c.min.v)} at ${where(c.min)}.`;
+      if (c.max && line.length > 2 && (c.max.i === 0 || c.max.i === sweep.xs.length - 1)) note += ' The largest sits at the end of the range, so no peak was found inside it.';
+      if (sweep.kx === 'p' || sweep.ky === 'p') note += ' With one fixed electron temperature, ionization keeps growing with pressure, so a rise toward high pressure is not to be trusted.';
       if (c.T !== null && c.near) note += c.hits.length ? ` Desired value met at ${c.hits.slice(0, 4).map(where).join('; ')}.` : ` The desired value ${fmt(c.T)} is not reached in this range; closest is ${fmt(c.near.v)} at ${where(c.near)}.`;
       if (data.length) {
         const fit = scaleFit(data.map(r => r[2]), data.map(r => r[1]));

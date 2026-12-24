@@ -30,7 +30,7 @@
     }, cap: src => `Each row: the formula, the same with the live numbers at the probe, the result. Values at t = ${n(src.t * 1e3)} ms.`},
 
     rates: {label: 'Rates and balance', build(src) {
-      const P = src.applied, g = GASES[P.gas], a = src.at, k = A.probeNumbers(src), R = rateSet(P.gas);
+      const P = src.applied, g = GASES[P.gas], a = src.at, k = A.probeNumbers(src), R = rateSet(P.gas, cl2Of(P));
       const names = {ionization: 'Ionization from the ground state', excitation: 'Excitation to the metastable', step_ioniz: 'Ionization of a metastable', quench: 'Metastable knocked back down'};
       const kk = R.map(r => rateAt(r, P.Te)), [kiz, kex, kst] = kk;
       const Da = k.mui * (P.Te + TI), L = BOX_M, box = P.geometry === 'box', Lam = box ? L / (Math.PI * Math.sqrt(3)) : L / Math.PI, tau = Lam * Lam / Da;
@@ -75,6 +75,19 @@
         row('At the probe', 'S(x, y, z)', '', `${n(a.beam || 0)} per m³ per second`) +
         (P.townsend ? head('Field ionization') + row('Townsend coefficient at the probe', 'α = A p exp(−B p ÷ E)', `${n(g.tA)} × ${n(P.p)} × exp(−${n(g.tB)} × ${n(P.p)} ÷ ${n(a.E)})`, `${n(g.tA * P.p * Math.exp(-g.tB * P.p / Math.max(a.E, 1e-9)))} pairs per metre of drift`) : '');
     }, cap: () => 'The equations the C++ solver steps (drift-diffusion with Scharfetter-Gummel fluxes, backward Euler, Poisson solved with the electron step) and the source term fed into them.'},
+
+    uv: {label: 'Light at 308 nm (Xe with Cl₂)', build(src) {
+      const P = src.applied, a = src.at, ex = excimerOf(P), X = EXCIMER, N = src.n;
+      if (!ex.x) return row('No chlorine in the gas', 'XeCl* needs xenon and Cl₂', '', 'no 308 nm light', 'pick Xe and add chlorine under Gas and plate');
+      return head('From a xenon metastable to a 308 nm photon') +
+        row('Chlorine in the gas', 'n<sub>Cl₂</sub> = x p ÷ (k<sub>B</sub> T)', `${n(100 * ex.x)} % × ${n(P.p)} Pa ÷ (k<sub>B</sub> × 300 K)`, `${n(ex.nCl)} m⁻³`) +
+        row('How often a metastable meets Cl₂ and makes XeCl*', 'ν = k<sub>h</sub> n<sub>Cl₂</sub>', `${n(X.kh)} m³/s × ${n(ex.nCl)}`, `${n(ex.nuH)} per second`, `a metastable lasts about ${n(1e6 / ex.nuH)} µs; the solver takes this loss into its metastable balance`) +
+        row('XeCl* made at the probe', 'ν n<sub>Xe*</sub>', `${n(ex.nuH)} × ${n(a.nm)}`, `${n(ex.nuH * a.nm)} per m³ per second`) +
+        row('XeCl* knocked down before it shines', 'Q = k<sub>Xe</sub> n<sub>Xe</sub> + k<sub>Cl₂</sub> n<sub>Cl₂</sub> + k<sub>3</sub> n<sub>Xe</sub>²', `${n(X.kqXe * ex.nXe)} + ${n(X.kqCl2 * ex.nCl)} + ${n(X.k3 * ex.nXe * ex.nXe)}`, `${n(ex.quench)} per second`, 'the last term grows with pressure squared: it is what makes high pressure dim') +
+        row('Share that gives off a photon', 'A ÷ (A + Q)', `${n(X.Arad)} ÷ (${n(X.Arad)} + ${n(ex.quench)})`, `${n(100 * ex.yieldR)} %`, `A = 1 ÷ ${n(1e9 / X.Arad)} ns, the time XeCl* takes to shine`) +
+        row('308 nm photons at the probe', 'ν n<sub>Xe*</sub> × share', `${n(ex.nuH * a.nm)} × ${n(ex.yieldR)}`, `${n(ex.perMeta * a.nm)} per m³ per second`) +
+        row('Light from the whole box', 'P = Σ over cells (photons × cell volume) × h c ÷ λ', `${N}³ cells of ${n(Math.pow(BOX_M / N, 3) * 1e9)} mm³, ${n(ex.hv / K.e)} eV a photon`, `${n((src.uv || 0) * 1e3)} mW`, 'given off in every direction; what leaves a window is less');
+    }, cap: () => 'How the 308 nm light is worked out from the solver\'s metastable density. Rate numbers are stand-ins typed from memory. Left out: chlorine catching electrons, Cl⁻ ions and the Xe⁺ + Cl⁻ route to XeCl*.'},
 
     membrane: {label: 'The tube and the membrane', build(src) {
       const P = src.applied, g = GASES[P.gas], m = membraneOf(P), f = m.film, tb = tubeOf(P);
