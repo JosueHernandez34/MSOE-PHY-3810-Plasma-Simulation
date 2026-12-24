@@ -81,7 +81,7 @@ select, input[type="text"], input[type="number"] { font: inherit; font-size: 13p
 select:focus-visible, input:focus-visible, button:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .stage { position: relative; height: 430px; }
 @media (max-width: 640px) { .stage { height: 360px; } .hint3 { display: none; } }
-.stage .fill { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
+.stage .fill { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; display: grid; gap: 6px; align-content: start; grid-template-columns: minmax(0, 1fr); }
 .cap { margin: 0; padding: 8px 12px 10px; font-size: 12.5px; color: var(--screen-ink-2); border-top: 1px solid var(--screen-rule); min-height: 54px; }
 .pick { font-weight: 500; max-width: 100%; }
 .opts { display: contents; }
@@ -92,8 +92,9 @@ select:focus-visible, input:focus-visible, button:focus-visible, canvas:focus-vi
 .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .labels span { position: absolute; transform: translate(-50%, -50%); font-size: 11.5px; color: var(--screen-ink-2); white-space: nowrap; text-shadow: 0 0 4px #000, 0 0 2px #000; }
 .labels span.hot { color: #ff8a52; font-weight: 500; }
+.labels span.dim { color: #cfd3da; font-variant-numeric: tabular-nums; background: rgba(11,12,14,.55); padding: 0 4px; border-radius: 3px; }
 .labels span.pr { color: #fff; }
-.cbar { position: absolute; left: 12px; bottom: 12px; font-size: 11.5px; color: var(--screen-ink-2); display: grid; gap: 4px; pointer-events: none; max-width: 60%; }
+.cbar { position: absolute; left: 12px; top: 10px; font-size: 11.5px; color: var(--screen-ink-2); display: grid; gap: 4px; pointer-events: none; max-width: 60%; }
 .cbar .grad { height: 10px; width: 190px; max-width: 100%; border: 1px solid rgba(255,255,255,.3); }
 .cbar .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
@@ -126,9 +127,21 @@ button:disabled { opacity: .45; cursor: default; }
 .drawer > details { border-top: 1px solid var(--rule); }
 .drawer > details > summary { font-size: 14px; font-weight: 500; color: var(--ink); padding: 10px 0; list-style-position: outside; }
 .drawer > details > .body { display: grid; gap: 12px; padding: 2px 0 14px; }
+.drawer select, .drawer textarea, .drawer input[type="file"] { width: 100%; min-width: 0; max-width: 100%; }
+.drawer .two > *, .drawer .f { min-width: 0; }
+.drawer .two input[type="text"] { width: 100%; }
 .drawer h3 { font-size: 13px; margin-top: 4px; }
 .drawer .srow { grid-template-columns: 1fr 1fr; padding: 8px; } .drawer .srow .name { grid-column: 1 / -1; }
 .drawer .inline input[type="text"] { width: 84px; }
+/* worked calculations: name, formula, the same with numbers, result */
+.calc { display: grid; gap: 10px; }
+.calc .crow { display: grid; gap: 1px; padding-bottom: 9px; border-bottom: 1px solid var(--screen-rule); font-variant-numeric: tabular-nums; }
+.calc .cn { font-size: 12px; color: var(--screen-ink-2); }
+.calc .cf { font-size: 14px; }
+.calc .cs { font-size: 12.5px; color: var(--screen-ink-2); overflow-wrap: anywhere; }
+.calc .cv { font-size: 15px; font-weight: 500; }
+.calc .cv small { font-weight: 400; font-size: 12px; color: var(--screen-ink-2); }
+.calc h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--screen-ink-2); font-weight: 500; margin-top: 4px; }
 .ctl { display: grid; gap: 4px; }
 .ctl .row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .ctl label { font-size: 13.5px; font-weight: 500; }
@@ -270,13 +283,21 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
           <input type="range" id="Te" min="0.5" max="3" step="0.05" value="1"><small id="TeNote">One number for the whole box (no energy equation yet).</small></div>
         <label class="check"><input type="checkbox" id="townsend"><span>Field ionization (Townsend). <span class="small">Electrons gain pairs in strong field. No secondary emission, so no self-sustained discharge.</span></span></label>
       </div></details>
-      <details open id="secSrc"><summary>Source and SiN<sub>x</sub> window</summary><div class="body">
+      <details open id="secSrc"><summary>Source and membrane</summary><div class="body">
         <div class="ctl"><div class="row"><label for="S0">Source strength</label><output id="S0Out"></output></div>
           <input type="range" id="S0" min="0" max="100" step="0.5" value="50"><small id="S0Note">Electron-ion pairs made per m³ per second at the entry spot.</small></div>
+        <div class="ctl"><label for="membrane">Membrane the source passes through</label>
+          <select id="membrane"></select><small id="membraneNote"></small></div>
+        <div class="ctl" id="thickCtl"><div class="row"><label for="thick">Membrane thickness</label><output id="thickOut"></output></div>
+          <input type="range" id="thick" min="0" max="100" step="0.5" value="43"></div>
+        <div class="ctl" id="energyCtl"><div class="row"><label for="energy">Beam energy</label><output id="energyOut"></output></div>
+          <input type="range" id="energy" min="0.5" max="30" step="0.5" value="10"><small>Energy of the electrons arriving at the membrane. A stand-in until the source is characterised.</small></div>
+        <div class="ctl"><div class="row"><label for="spot">Opening width</label><output id="spotOut"></output></div>
+          <input type="range" id="spot" min="1" max="14" step="0.5" value="8"><small>Width of the window the source comes through, centred under the box.</small></div>
         <div class="ctl"><div class="row"><label for="reach">Plume reach</label><output id="reachOut"></output></div>
-          <input type="range" id="reach" min="1" max="15" step="0.5" value="5"><small>How far the source reaches into the gas before it has faded to 37 %.</small></div>
-        <div class="ctl"><div class="row"><label for="window">Window transmission</label><output id="windowOut"></output></div>
-          <input type="range" id="window" min="5" max="100" step="5" value="100"><small>Share of the source that gets through a membrane in front of it (100 % = no membrane). The model knows a membrane only through this number and the reach; both wait for measured values.</small></div>
+          <input type="range" id="reach" min="1" max="15" step="0.5" value="5"><small id="reachNote">How far the source reaches into the gas before it has faded to 37 %.</small></div>
+        <div class="ctl"><div class="row"><label for="window">Transmission</label><output id="windowOut"></output></div>
+          <input type="range" id="window" min="5" max="100" step="5" value="100"><small id="windowNote">Share of the source that gets through (100 % = nothing in the way).</small></div>
       </div></details>
       <details id="secBox"><summary>Box and solver</summary><div class="body">
         <div class="ctl"><label for="geometry">Walls</label>
@@ -307,7 +328,7 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
           <li>Electron temperature is one fixed number. There is no electron energy equation, so nothing slows ionization once it outruns the losses; the page pauses and says so when that happens.</li>
           <li>Field ionization is capped where the grid is too coarse for the avalanche. There is no secondary emission, so no self-sustained discharge and no real breakdown voltage.</li>
           <li>The sheath is not resolved: one cell is many Debye lengths wide.</li>
-          <li>A membrane in front of the source is two numbers (transmission and reach), not a model of electron scattering in SiN<sub>x</sub>.</li>
+          <li>A membrane in front of the source acts through two numbers only, transmission and reach. Picking a material works them out from the Kanaya-Okayama range formulas for an electron beam; that is a closed-form estimate with stand-in material numbers, not a scattering calculation, and it does not settle what the lab's plume is.</li>
           <li>Only the argon transport and rate numbers come from the project's stand-in config. The other gases use textbook-style values typed from memory and argon's rate fits rescaled by threshold. Check every one before use (plasma3d/viewer/gases.js).</li>
           <li>Emission lines carry no transition strengths; brightness is relative.</li>
           <li>The solver is the same C++ code the checks verify (plasma3d/tests), compiled for the browser. Verified against known answers; not validated against an experiment.</li>
@@ -321,5 +342,8 @@ ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(-
 <script src="charts.js"></script>
 <script src="view3d.js"></script>
 <script src="app.js"></script>
+<script src="calc.js"></script>
+<script src="membrane.js"></script>
+<script src="compare.js"></script>
 </body>
 </html>

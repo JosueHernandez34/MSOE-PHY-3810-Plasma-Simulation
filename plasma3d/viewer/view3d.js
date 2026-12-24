@@ -79,14 +79,14 @@ precision mediump float; uniform vec4 uC; out vec4 o; void main(){ o = uC; }`;
   gl.bindTexture(gl.TEXTURE_2D, lutTex);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
 
-  const cam = {yaw: 0.65, pitch: 0.42, dist: 2.75, fov: 32 * Math.PI / 180};
+  const cam = {yaw: 0.65, pitch: 0.36, dist: 3.25, fov: 32 * Math.PI / 180};
   const S = {mode: 0, div: 0, opacity: 0.6, level: 0.5, n: 1, has: false, groups: []};
   let onChange = () => {};
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function basis() {
-    const c = [.5, .5, .5], cp = Math.cos(cam.pitch);
+    const c = [.5, .36, .5], cp = Math.cos(cam.pitch);     // aim a little low: the membrane and source sit under the box
     const eye = [c[0] + cam.dist * cp * Math.sin(cam.yaw), c[1] + cam.dist * Math.sin(cam.pitch), c[2] + cam.dist * cp * Math.cos(cam.yaw)];
     const f = norm(sub(c, eye)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
     return {eye, f, r, u, tan: Math.tan(cam.fov / 2)};

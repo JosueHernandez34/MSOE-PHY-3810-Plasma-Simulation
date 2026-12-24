@@ -26,7 +26,7 @@ const state = {
   params: Object.assign({}, DEFAULTS), schedule: emptySchedule(),
   view: '3d', field: 'ne', look: 'volume', opacity: 0.6, level: 0.5,
   panes: ['view3d', 'line-dens'], drawer: true,
-  probe: null, normal: 2, axis: 1, closed: false, win: {t0: 0, t1: 2e-3}, sel: [],
+  probe: null, normal: 2, axis: 1, closed: false, dims: true, win: {t0: 0, t1: 2e-3}, sel: [],
 };
 let sim = null, seq = 0, S = null, cur = null, running = false, failed = '', winActive = false, pauseAt = Infinity;
 let frames = [], replay = null, dose = 0, lastT = null, stepMs = 0;
@@ -184,11 +184,13 @@ const mmOf = (i, n) => (i + .5) / n * BOX_M * 1e3;
 addGraph('view3d', {label: '3D view', group: 'Plasma', mount(ctx) {
   ctx.stage.innerHTML = `<canvas class="c3" tabindex="0" aria-label="3D view of the plasma. Drag to turn, pinch or use the plus and minus buttons to zoom, click to move the probe."></canvas>
     <div class="labels"></div><div class="cbar"><span data-c="name"></span><div class="grad"></div><div class="ends"><span data-c="lo"></span><span data-c="hi"></span></div></div>
-    <div class="zoom"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">−</button></div><div class="hint3">Drag to turn. Click the plasma to move the probe.</div>`;
+    <div class="zoom"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">−</button></div>`;
   const q = s => ctx.stage.querySelector(s), view = createView3D(q('canvas'));
   if (!view) { ctx.stage.innerHTML = '<div class="notice"><b>The 3D view needs WebGL2, which this browser does not offer.</b><span>The 2D slice and 1D line graphs show the same plasma.</span></div>'; return {draw() {}}; }
   ctx.opts.innerHTML = sel('field', 'Show', FIELD_OPTS, state.field) + sel('look', 'Look', [['volume', 'Glow'], ['surface', 'Surface']], state.look) +
-    `<label><span data-o="amtLabel"></span> <input type="range" data-o="amt" min="2" max="100" style="width:90px"></label>`;
+    `<label><span data-o="amtLabel"></span> <input type="range" data-o="amt" min="2" max="100" style="width:90px"></label>` +
+    `<label><input type="checkbox" data-o="dims"${state.dims ? ' checked' : ''}> Dimensions</label>`;
+  on(ctx, 'dims', 'change', el => { state.dims = el.checked; invalidate(true); });
   const amt = ctx.opts.querySelector('[data-o="amt"]'), amtLabel = ctx.opts.querySelector('[data-o="amtLabel"]');
   const syncAmt = () => { amt.value = 100 * (state.look === 'surface' ? state.level : state.opacity); amtLabel.textContent = state.look === 'surface' ? 'Level' : 'Density'; };
   syncAmt();
@@ -201,7 +203,12 @@ addGraph('view3d', {label: '3D view', group: 'Plasma', mount(ctx) {
   const labels = () => {
     if (!S || !q('.labels')) return;
     const P = S.applied, n = S.dims[0], c = state.probe.map(v => (v + .5) / n);
-    const items = [['x', [1.07, 0, 0]], ['y', [0, 1.07, 0]], ['z', [0, 0, 1.07]], [`plate ${P.V > 0 ? '+' : ''}${fmt(P.V)} V`, [1, 1.06, .5], Math.abs(P.V) > 0 ? 'hot' : ''], ['source', [.5, -0.07, .5]], ['probe', [c[0], c[1] + 0.07, c[2]], 'pr']];
+    const mm = v => `${fmt(v * 1e3)} mm`, reach = Math.min(1, P.reach / BOX_M), film = MEMBRANES[P.membrane];
+    const items = [['x', [1.07, 0, 0]], ['y', [0, 1.07, 0]], ['z', [0, 0, 1.07]], [`plate ${P.V > 0 ? '+' : ''}${fmt(P.V)} V`, [1, 1.06, .5], Math.abs(P.V) > 0 ? 'hot' : ''], ['probe', [c[0], c[1] + 0.07, c[2]], 'pr'],
+      ['source', [.5, UNDER.src - 0.09, .5]],
+      [P.membrane === 'none' ? 'open aperture' : film ? `${film.name.replace(/ \(.*/, '')} ${SLIDERS.thick.show(P.thick)} (drawn thicker)` : 'membrane (by hand)', [1.02, UNDER.top - 0.015, 1.02]]];
+    if (state.dims) items.push([mm(BOX_M), [.5, 0, 1.16], 'dim'], [mm(BOX_M), [1.16, 0, .5], 'dim'], [mm(BOX_M), [-0.16, .5, 1], 'dim'],
+      [`reach ${P.reach > BOX_M ? 'beyond the box' : mm(P.reach)}`, [.5 + P.spot / BOX_M / 2 + 0.14, reach, .5], 'dim'], [`opening ${mm(P.spot)}`, [.5, UNDER.bot - 0.03, .5 + P.spot / BOX_M / 2 + 0.2], 'dim']);
     if (P.geometry === 'plates') items.push(['plate 0 V', [0, 1.06, .5]]);
     q('.labels').innerHTML = items.map(([t, p, cls]) => { const w = view.project(p); return w ? `<span class="${cls || ''}" style="left:${w[0].toFixed(1)}px;top:${w[1].toFixed(1)}px">${t}</span>` : ''; }).join('');
   };
@@ -230,11 +237,12 @@ addGraph('view3d', {label: '3D view', group: 'Plasma', mount(ctx) {
       q('.grad').style.background = `linear-gradient(to right, ${stops.join(',')})`;
       q('[data-c="name"]').textContent = `${F.label} (${F.unit})${F.kind === 'log' ? ', log scale' : ''}`;
       q('[data-c="lo"]').textContent = fmt(sc.lo, 2); q('[data-c="hi"]').textContent = fmt(sc.hi, 2);
-      ctx.cap.textContent = `The whole box, live${replay !== null ? ' (this display does not replay recordings)' : ''}. Orange outline: the powered plate. Ring: where the source enters; the line above it is the plume reach.`;
+      ctx.cap.textContent = `Drag to turn, click the plasma to move the probe${replay !== null ? ' (live: this display does not replay recordings)' : ''}. Orange outline: the powered plate. Under the box: the membrane with its opening and the source below it, with the rays that get through carried on into the gas.`;
     },
     destroy() { view.destroy(); },
   };
 }});
+const UNDER = {top: -0.10, bot: -0.14, src: -0.36};      // heights (in box edges) of the membrane faces and the source under the box
 function lineGroups() {
   const P = S.applied, n = S.dims[0], g = [], box = [];
   for (const a of [0, 1]) for (const b of [0, 1]) box.push(0, a, b, 1, a, b, a, 0, b, a, 1, b, a, b, 0, a, b, 1);
@@ -242,10 +250,33 @@ function lineGroups() {
   const rect = (x, d) => [x, d, d, x, 1 - d, d, x, 1 - d, d, x, 1 - d, 1 - d, x, 1 - d, 1 - d, x, d, 1 - d, x, d, 1 - d, x, d, d];
   g.push({pts: rect(1, 0.03).concat(rect(1, 0.07)), color: Math.abs(P.V) > 0 ? [1, 0.31, 0, 0.95] : [1, 1, 1, 0.5]});
   if (P.geometry === 'plates') g.push({pts: rect(0, 0.03), color: [1, 1, 1, 0.5]});
-  const ring = [], r = 2 * BEAM.sigma / BOX_M;
+  const ring = [], r = 2 * sigmaOf(P) / BOX_M;
   for (let i = 0; i < 40; i++) { const a0 = i / 40 * 2 * Math.PI, a1 = (i + 1) / 40 * 2 * Math.PI; ring.push(.5 + r * Math.cos(a0), 0, .5 + r * Math.sin(a0), .5 + r * Math.cos(a1), 0, .5 + r * Math.sin(a1)); }
-  ring.push(.5, 0, .5, .5, Math.min(1, P.reach / BOX_M), .5);
+  const rr = Math.min(1, P.reach / BOX_M); ring.push(.5, 0, .5, .5, rr, .5, .5, rr, .5, .5 + r + 0.08, rr, .5);       // reach line, with a leader to its label
   g.push({pts: ring, color: [1, 1, 1, 0.55]});
+  // Under the box: the membrane (a slab with the opening in it, drawn far thicker than it is) and the source below it.
+  const sq = (y, lo, hi) => [lo, y, lo, hi, y, lo, hi, y, lo, hi, y, hi, hi, y, hi, lo, y, hi, lo, y, hi, lo, y, lo];
+  const posts = (y0, y1, lo, hi) => [lo, y0, lo, lo, y1, lo, hi, y0, lo, hi, y1, lo, hi, y0, hi, hi, y1, hi, lo, y0, hi, lo, y1, hi];
+  const w0 = .5 - r, w1 = .5 + r, film = !!MEMBRANES[P.membrane], slab = [];
+  if (P.membrane !== 'none') slab.push(...sq(UNDER.top, 0, 1), ...sq(UNDER.bot, 0, 1), ...posts(UNDER.top, UNDER.bot, 0, 1));
+  slab.push(...sq(UNDER.top, w0, w1), ...sq(UNDER.bot, w0, w1));
+  if (film) for (let i = 1; i < 6; i++) { const t = w0 + (w1 - w0) * i / 6; slab.push(t, UNDER.top, w0, t, UNDER.top, w1); }      // hatch: the film spans the opening
+  g.push({pts: slab, color: film ? [0.55, 0.8, 1, 0.8] : [1, 1, 1, 0.4]});
+  const beam = [], e0 = .5 - r * .45, e1 = .5 + r * .45, share = P.window === undefined ? 1 : P.window;
+  beam.push(...sq(UNDER.src, e0, e1));
+  for (let i = 0; i < 9; i++) {                       // nine rays up to the membrane; the share that gets through carries on into the box
+    const x = .5 + r * .55 * ((i % 3) - 1), z = .5 + r * .55 * (Math.floor(i / 3) - 1);
+    beam.push(x, UNDER.src, z, x, UNDER.bot, z);
+    if (i < Math.max(1, Math.round(9 * share))) beam.push(x, UNDER.bot, z, x, 0, z);
+  }
+  g.push({pts: beam, color: [1, 0.31, 0, 0.85]});
+  if (state.dims) {                                   // dimension lines with end ticks, just outside the box
+    const dl = [0, 0, 1.1, 1, 0, 1.1, 0, 0, 1.06, 0, 0, 1.14, 1, 0, 1.06, 1, 0, 1.14,
+                1.1, 0, 0, 1.1, 0, 1, 1.06, 0, 0, 1.14, 0, 0, 1.06, 0, 1, 1.14, 0, 1,
+                -0.1, 0, 1, -0.1, 1, 1, -0.14, 0, 1, -0.06, 0, 1, -0.14, 1, 1, -0.06, 1, 1,
+                w0, UNDER.bot - 0.03, w1 + 0.06, w1, UNDER.bot - 0.03, w1 + 0.06];
+    g.push({pts: dl, color: [1, 1, 1, 0.5]});
+  }
   const c = state.probe.map(v => (v + .5) / n), d = 0.035;
   g.push({pts: [0, c[1], c[2], 1, c[1], c[2], c[0], 0, c[2], c[0], 1, c[2], c[0], c[1], 0, c[0], c[1], 1], color: [1, 1, 1, 0.16]});
   g.push({pts: [c[0] - d, c[1], c[2], c[0] + d, c[1], c[2], c[0], c[1] - d, c[2], c[0], c[1] + d, c[2], c[0], c[1], c[2] - d, c[0], c[1], c[2] + d], color: [1, 1, 1, 1]});
@@ -478,7 +509,7 @@ function drawStatus() {
   if (replay !== null) h += `<span class="chip replay">Replaying a recorded snapshot</span>`;
   if (src.limited) h += `<span class="chip">Field ionization capped in ${src.limited} cells (grid too coarse there)</span>`;
   $('readouts').innerHTML = h + extraChips();
-  for (const k of SCHEDULABLE) syncControl(k);
+  for (const k of SCHEDULABLE.concat(COMPUTED)) syncControl(k);
   const n = frames.length;
   $('scrub').max = Math.max(0, n - 1); $('scrub').disabled = n < 2; if (replay === null) $('scrub').value = Math.max(0, n - 1);
   $('scrubOut').textContent = n ? (replay !== null ? `snapshot ${replay + 1} of ${n}, t = ${fmt(frames[replay].t * 1e3)} ms` : `${n} snapshots, live`) : 'nothing recorded yet';
@@ -507,14 +538,19 @@ const SLIDERS = {
   Te:     {from: x => +x, to: v => v, show: v => `${fmt(v)} eV`},
   S0:     {from: sFrom, to: sTo, show: v => `${fmt(v, 2)} /(m³ s)`},
   reach:  {from: x => x / 1e3, to: v => v * 1e3, show: v => `${fmt(v * 1e3)} mm`},
-  window: {from: x => x / 100, to: v => v * 100, show: v => `${fmt(v * 100)} %`},
+  window: {from: x => x / 100, to: v => v * 100, show: v => `${fmt(v * 100, 3)} %`},
+  thick:  {from: x => 10e-9 * Math.pow(500, x / 100), to: v => 100 * Math.log(v / 10e-9) / Math.log(500), show: v => v < 1e-6 ? `${fmt(v * 1e9)} nm` : `${fmt(v * 1e6)} µm`},
+  energy: {from: x => +x, to: v => v, show: v => `${fmt(v)} keV`},
+  spot:   {from: x => x / 1e3, to: v => v * 1e3, show: v => `${fmt(v * 1e3)} mm`},
 };
+const COMPUTED = ['reach', 'window'];   // worked out from the membrane unless it is 'custom'
 const NOTES = {};
 function syncControl(k) {
-  const el = $(k), sched = CONTROLS[k] && state.schedule[k].on, v = sched && S ? S.applied[k] : state.params[k];
-  el.disabled = !!sched; if (document.activeElement !== el) el.value = SLIDERS[k].to(v); $(k + 'Out').textContent = SLIDERS[k].show(v);
+  const worked = COMPUTED.includes(k) && state.params.membrane !== 'custom';
+  const el = $(k), sched = CONTROLS[k] && state.schedule[k].on, v = worked ? withMembrane(S ? S.applied : state.params)[k] : sched && S ? S.applied[k] : state.params[k];
+  el.disabled = !!sched || worked; if (document.activeElement !== el) el.value = SLIDERS[k].to(v); $(k + 'Out').textContent = SLIDERS[k].show(v);
   const note = $(k + 'Note');
-  if (note) { if (!(k in NOTES)) NOTES[k] = note.textContent; note.textContent = sched ? 'Following the schedule (see Schedule and run window).' : NOTES[k]; note.classList.toggle('sched', !!sched); }
+  if (note) { if (!(k in NOTES)) NOTES[k] = note.textContent; note.textContent = sched ? 'Following the schedule (see Schedule and run window).' : worked ? 'Worked out from the membrane, the beam energy and the gas.' : NOTES[k]; note.classList.toggle('sched', !!sched || worked); }
 }
 const fmtPlain = v => { const x = +(+v).toPrecision(6); return Math.abs(x) >= 1e6 ? x.toExponential().replace('e+', 'e') : String(x); };
 function syncAll() {
@@ -522,6 +558,11 @@ function syncAll() {
   const P = state.params, g = GASES[P.gas];
   document.querySelectorAll('input[name="gas"]').forEach(r => { r.checked = r.value === P.gas; });
   $('gasOut').textContent = `${g.name}, ionizes at ${g.Eiz} eV`;
+  const mem = P.membrane, film = MEMBRANES[mem];
+  $('membrane').value = mem; $('thickCtl').hidden = !film; $('energyCtl').hidden = mem === 'custom';
+  $('membraneNote').textContent = mem === 'custom' ? 'By hand: set the reach and the transmission yourself with the two sliders below.'
+    : mem === 'none' ? 'Open aperture: everything gets through, and the reach is the range of the beam in the gas.'
+    : `${film.name}: transmission and reach follow from its thickness and the beam energy (closed-form estimate, stand-in numbers).`;
   $('townsend').checked = P.townsend; $('geometry').value = P.geometry; $('grid').value = String(P.grid); for (const o of $('dt').options) o.selected = +o.value === P.dt;
   $('w0').value = fmtPlain(state.win.t0 * 1e3); $('w1').value = fmtPlain(state.win.t1 * 1e3);
   syncSchedule(); syncDrawer();
@@ -583,7 +624,9 @@ function addSection(id, title, html) {
 }
 
 function wire() {
-  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); changed(false); });
+  for (const k of Object.keys(SLIDERS)) $(k).addEventListener('input', e => { state.params[k] = SLIDERS[k].from(+e.target.value); syncControl(k); COMPUTED.forEach(syncControl); changed(false); });
+  $('membrane').innerHTML = `<option value="custom">By hand (reach and transmission sliders)</option><option value="none">None (open aperture)</option>` + Object.keys(MEMBRANES).map(k => `<option value="${k}">${MEMBRANES[k].name}</option>`).join('');
+  $('membrane').addEventListener('change', e => { state.params.membrane = e.target.value; syncAll(); changed(false); });
   document.querySelectorAll('input[name="gas"]').forEach(r => r.addEventListener('change', () => { state.params.gas = r.value; state.sel = []; syncAll(); changed(true); }));
   $('townsend').addEventListener('change', e => { state.params.townsend = e.target.checked; changed(false); });
   $('geometry').addEventListener('change', e => { state.params.geometry = e.target.value; changed(false); });

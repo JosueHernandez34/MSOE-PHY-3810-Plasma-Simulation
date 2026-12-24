@@ -11,7 +11,50 @@
 // reach  = how far the source plume reaches into the gas (the e-folding depth), m.
 // window = fraction of the source that gets through the window in front of it (1 = no window).
 //          A SiNx membrane in front of the source is modelled by these two numbers only.
-const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, townsend: false, geometry: 'box', grid: 24, dt: 1e-5};
+// membrane = what the source passes through on its way into the box: 'custom' (set reach and window by
+//          hand, the stand-in case), 'none' (open aperture) or a key of MEMBRANES. For anything but
+//          'custom', reach and window are worked out by membraneOf() from thick (film thickness, m),
+//          energy (beam energy, keV) and the gas. spot = width of the opening the source comes through, m.
+const DEFAULTS = {gas: 'Ar', V: 0, p: 100, Te: 1.0, S0: 1e20, reach: 0.005, window: 1, membrane: 'custom', thick: 100e-9, energy: 10, spot: 0.008,
+                  townsend: false, geometry: 'box', grid: 24, dt: 1e-5};
+
+// Films the source can pass through. EVERY NUMBER IS A STAND-IN typed from memory (density in g/cm3,
+// A and Z averaged over the atoms of the compound); check each against a handbook before use.
+const MEMBRANES = {
+  SiN:    {name: 'Silicon nitride (SiNx)', rho: 3.1,  A: 20.0,  Z: 10},
+  Si:     {name: 'Silicon',                rho: 2.33, A: 28.09, Z: 14},
+  SiO2:   {name: 'Silicon dioxide',        rho: 2.2,  A: 20.0,  Z: 10},
+  Al:     {name: 'Aluminium',              rho: 2.70, A: 26.98, Z: 13},
+  Ti:     {name: 'Titanium',               rho: 4.51, A: 47.87, Z: 22},
+  Be:     {name: 'Beryllium',              rho: 1.85, A: 9.01,  Z: 4},
+  Kapton: {name: 'Polyimide (Kapton)',     rho: 1.42, A: 9.8,   Z: 5.0},
+};
+const GAS_Z = {He: 2, Ne: 10, Ar: 18, Kr: 36, Xe: 54};
+// Kanaya-Okayama electron range, metres: R = 0.0276 A E^(5/3) / (Z^(8/9) rho) micrometres, E in keV, rho in g/cm3.
+const koRange = (A, Z, rho, EkeV) => 0.0276e-6 * A * Math.pow(Math.max(EkeV, 0), 5 / 3) / (Math.pow(Z, 8 / 9) * rho);
+// What the membrane does to an electron beam of P.energy keV, by the Kanaya-Okayama closed forms
+// (typed from memory, a stand-in, NOT a scattering calculation and NOT a statement of what the lab's plume is):
+//   y = thickness / range in the film;  share transmitted = exp(-g y/(1-y)), g = 0.187 Z^(2/3);
+//   energy left = E (1-y)^(3/5);  range in the gas from the same formula with the gas density;
+//   reach (the depth where the source has faded to 37 %) = half that range.
+function membraneOf(P) {
+  const g = GASES[P.gas], m = MEMBRANES[P.membrane], E0 = P.energy;
+  const rhoGas = P.p * g.mass * 1.66053907e-27 / (1.380649e-23 * 300) * 1e-3;       // g/cm3 at 300 K
+  const out = {film: m || null, E0, rhoGas, R: Infinity, y: 0, gamma: 0, eta: 1, Eexit: E0};
+  if (m) {
+    out.R = koRange(m.A, m.Z, m.rho, E0); out.y = Math.min(1, P.thick / out.R); out.gamma = 0.187 * Math.pow(m.Z, 2 / 3);
+    out.eta = out.y >= 1 ? 0 : Math.exp(-out.gamma * out.y / (1 - out.y)); out.Eexit = E0 * Math.pow(1 - out.y, 3 / 5);
+  }
+  out.Rgas = koRange(g.mass, GAS_Z[P.gas], rhoGas, out.Eexit);
+  out.reach = Math.max(1e-4, out.Rgas / 2);
+  return out;
+}
+// The control values with reach and window filled in from the membrane (unchanged for 'custom').
+function withMembrane(P) {
+  if (!P.membrane || P.membrane === 'custom') return P;
+  const m = membraneOf(P);
+  return Object.assign({}, P, {reach: m.reach, window: Math.max(m.eta, 1e-6)});
+}
 
 // Controls that can follow a schedule. (Gas and grid cannot: changing them restarts the plasma.)
 // step = how far a scheduled value must move before the solver is reloaded with it.
@@ -55,7 +98,7 @@ function effective(params, schedule, t) {
     const r = schedule && schedule[k];
     if (r && r.on) out[k] = Math.min(CONTROLS[k].max, Math.max(CONTROLS[k].min, schedValue(r, t)));
   }
-  return out;
+  return withMembrane(out);
 }
 const hasSchedule = s => !!s && SCHEDULABLE.some(k => s[k] && s[k].on);
 // True when a scheduled value has moved far enough from the applied one to reload the solver.
@@ -79,10 +122,12 @@ function rateSet(key) {
 const rateAt = (r, Te) => r.A * Math.pow(Te, r.B) * Math.exp(-r.E / Te);
 
 const BOX_M = 0.02;                                  // box edge, m (stand-in)
-const BEAM = {sigma: 0.002, excite: 0.5};
+const BEAM = {excite: 0.5};
+const sigmaOf = P => (P.spot === undefined ? 0.008 : P.spot) / 4;      // the opening is 4 sigma wide
 
 // The config file for one set of control values.
-function makeConfig(P) {
+function makeConfig(P0) {
+  const P = withMembrane(P0);
   const g = GASES[P.gas], k = P.gas, plates = P.geometry === 'plates', side = plates ? 1 : 0;
   const num = x => String(+(+x).toPrecision(10));
   const rx = rateSet(k).map(r => `${r.name.padEnd(13)} : ${r.eq} ; A=${r.A} B=${r.B} E=${r.E} dE=${r.dE}`).join('\n');
@@ -139,9 +184,9 @@ townsend_B_V_per_m_Pa = ${P.townsend ? g.tB : 0}
 [beam]
 S0_m3s       = ${num(P.S0 * (P.window === undefined ? 1 : P.window))}
 x_center_m   = ${BOX_M / 2}
-sigma_x_m    = ${BEAM.sigma}
+sigma_x_m    = ${sigmaOf(P)}
 z_center_m   = ${BOX_M / 2}
-sigma_z_m    = ${BEAM.sigma}
+sigma_z_m    = ${sigmaOf(P)}
 depth_y_m    = ${num(P.reach === undefined ? 0.005 : P.reach)}
 excite_ratio = ${BEAM.excite}
 
@@ -151,4 +196,4 @@ lin_tol = 1e-9
 `;
 }
 
-if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM};
+if (typeof module !== 'undefined') module.exports = {DEFAULTS, CONTROLS, SCHEDULABLE, SHAPES, emptySchedule, schedValue, effective, hasSchedule, movedEnough, rateSet, rateAt, makeConfig, BOX_M, BEAM, MEMBRANES, membraneOf, withMembrane, koRange, sigmaOf};
