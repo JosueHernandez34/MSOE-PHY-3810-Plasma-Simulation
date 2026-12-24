@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plasma box explorer</title>
+<meta name="claude:search" content="An interactive 3D plasma fluid simulation of a small gas box with a source and a powered plate, solved live in the browser. Change the gas, plate voltage, pressure, electron temperature and source window, view the result in 3D, as a 2D slice or along a 1D line, and read electron energy, speed and emission-line distributions at a probe point. Controls can follow a schedule in time and the run is recorded for replay. Dark instrument screen with side controls; all numbers are stand-ins.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one always-dark instrument screen (the plasma) beside a column of physical controls;
+   everything read off the screen sits below it in tabs. */
+:root {
+  --bg: #e9eaec;          /* brushed aluminium panel */
+  --surface: #f6f6f7;     /* raised plates */
+  --ink: #0c0d0f;
+  --ink-2: #555962;
+  --rule: #c6c9cf;
+  --accent: #ff4f00;      /* the one signal colour: primary action, powered plate */
+  --accent-ink: #b83800;  /* accent dark enough for text on the light panel */
+  --warn-bg: #fff1c9; --warn-ink: #5c4300;
+  --screen: #0b0c0e; --screen-ink: #eceded; --screen-ink-2: #a9adb6; --screen-rule: #2b2e34;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894;      /* electrons, ions, metastables: fixed everywhere */
+  --t1: #ee7fac; --t2: #008a17; --t3: #6a4ce2;      /* picked emission lines */
+  --display: "Geist", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --body: "Geist", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141517; --surface: #1d1f22; --ink: #eceded; --ink-2: #a0a4ad; --rule: #34373d;
+    --accent-ink: #ff7a3d; --warn-bg: #3a2f0d; --warn-ink: #f3dc9a;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --t1: #e24d8b; --t2: #0aac23; --t3: #9887ef;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141517; --surface: #1d1f22; --ink: #eceded; --ink-2: #a0a4ad; --rule: #34373d;
+  --accent-ink: #ff7a3d; --warn-bg: #3a2f0d; --warn-ink: #f3dc9a;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --t1: #e24d8b; --t2: #0aac23; --t3: #9887ef;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--body); }
+.page { max-width: 1320px; margin: 0 auto; padding: 20px 16px 56px; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 500; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 26px; line-height: 1.15; }
+h2 { font-size: 19px; }
+h3 { font-size: 15px; }
+p { margin: 0; }
+.num, output, .readout b { font-variant-numeric: tabular-nums; }
+.top { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: flex-end; justify-content: space-between; }
+.top .lede { color: var(--ink-2); max-width: 62ch; margin-top: 4px; }
+.warn { background: var(--warn-bg); color: var(--warn-ink); padding: 8px 12px; border-radius: 6px; max-width: 46ch; font-size: 13.5px; }
+.warn b { font-weight: 600; }
+
+.bench { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.maincol { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 960px) { .bench { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- the instrument screen: dark in both themes ---- */
+.screen { background: var(--screen); color: var(--screen-ink); border-radius: 10px; overflow: hidden; color-scheme: dark; display: flex; flex-direction: column; min-width: 0;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --ink: #eceded; --ink-2: #a9adb6; --rule: #2b2e34; --surface: #0b0c0e; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--screen-rule); }
+.bar label, .bar .lab { font-size: 12px; color: var(--screen-ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label { padding: 5px 11px; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--ink-2); border-left: 1px solid var(--rule); user-select: none; }
+.seg label:first-of-type { border-left: 0; }
+.seg input:checked + label { background: var(--ink); color: var(--surface); }
+.seg input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
+select, input[type="text"], input[type="number"] { font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+select:focus-visible, input:focus-visible, button:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stage { position: relative; height: 500px; }
+@media (max-width: 640px) { .stage { height: 400px; } .hint3 { display: none; } }
+.stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#c3 { cursor: grab; } #c3:active { cursor: grabbing; } #c2 { cursor: crosshair; touch-action: pan-y; }
+.stage [hidden] { display: none !important; }
+#labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#labels span { position: absolute; transform: translate(-50%, -50%); font-size: 11.5px; color: var(--screen-ink-2); white-space: nowrap; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+#labels span.hot { color: #ff8a52; font-weight: 500; }
+#labels span.pr { color: #fff; }
+.cbar { position: absolute; left: 12px; bottom: 12px; font-size: 11.5px; color: var(--screen-ink-2); display: grid; gap: 4px; pointer-events: none; max-width: 60%; }
+.cbar .grad { height: 10px; width: 190px; max-width: 100%; border: 1px solid rgba(255,255,255,.3); }
+.cbar .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
+.zoom button { width: 32px; height: 32px; padding: 0; font-size: 17px; }
+.hint3 { position: absolute; right: 12px; bottom: 12px; font-size: 11.5px; color: var(--screen-ink-2); pointer-events: none; text-align: right; }
+#oned { position: absolute; inset: 0; overflow: auto; padding: 8px 12px 12px; display: grid; gap: 4px; align-content: start; }
+.notice { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; gap: 8px; color: var(--screen-ink-2); background: var(--screen); }
+.notice b { color: var(--screen-ink); font-weight: 500; font-size: 16px; }
+#banner { background: #3b1c10; color: #ffd9c7; padding: 9px 12px; font-size: 13.5px; border-top: 1px solid #6d3118; }
+#tip2 { position: absolute; pointer-events: none; background: rgba(20,21,23,.94); border: 1px solid var(--screen-rule); border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; }
+.status { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--screen-rule); }
+.transport { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button { font: inherit; font-size: 13px; font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--ink-2); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #140700; min-width: 76px; }
+button:disabled { opacity: .45; cursor: default; }
+.readouts { display: flex; flex-wrap: wrap; gap: 6px 18px; flex: 1 1 320px; }
+.readout { font-size: 11.5px; color: var(--screen-ink-2); display: grid; }
+.readout b { font-weight: 500; font-size: 13.5px; color: var(--screen-ink); }
+.chip { font-size: 11.5px; padding: 3px 8px; border-radius: 99px; border: 1px solid #7a5a12; color: #f1d27a; }
+.chip.replay { border-color: #9887ef; color: #cfc6ff; }
+
+/* ---- controls ---- */
+.controls { display: grid; gap: 12px; min-width: 0; }
+.group { background: var(--surface); border-radius: 10px; padding: 14px; display: grid; gap: 12px; }
+.group > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); font-weight: 500; }
+.ctl { display: grid; gap: 4px; }
+.ctl .row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ctl label { font-size: 13.5px; font-weight: 500; }
+.ctl output { font-size: 13px; }
+.ctl small, .small { font-size: 12px; color: var(--ink-2); }
+.ctl .sched { color: var(--accent-ink); }
+input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; }
+.check input { accent-color: var(--accent); margin-top: 3px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two select { width: 100%; }
+.gas { display: flex; } .gas label { flex: 1; text-align: center; padding: 6px 0; }
+
+/* ---- tabs and panels ---- */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); overflow-x: auto; }
+.tabs button { border: 0; border-radius: 6px 6px 0 0; padding: 9px 14px; font-size: 14px; color: var(--ink-2); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.panel { display: grid; gap: 16px; }
+.panel[hidden] { display: none; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.card { background: var(--surface); border-radius: 10px; padding: 14px; display: grid; gap: 8px; min-width: 0; align-content: start; }
+.card > p, .panel > p { color: var(--ink-2); font-size: 13.5px; max-width: 70ch; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; margin: 0; }
+.facts div { display: grid; }
+.facts dt { font-size: 12px; color: var(--ink-2); }
+.facts dd { margin: 0; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.facts dd small { font-weight: 400; color: var(--ink-2); font-size: 11.5px; display: block; }
+
+/* ---- charts ---- */
+.chart { display: grid; gap: 2px; min-width: 0; }
+.chart .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); align-items: center; min-height: 18px; }
+.chart .legend .ylabel { color: var(--ink); font-weight: 500; margin-right: 4px; }
+.chart .legend .key { display: inline-flex; gap: 5px; align-items: center; }
+.chart .plot { position: relative; min-width: 0; }
+.chart svg { display: block; max-width: 100%; touch-action: pan-y; }
+.chart .grid { stroke: var(--rule); stroke-width: 1; opacity: .6; }
+.chart .axis, .chart .tickmark { stroke: var(--ink-2); stroke-width: 1; }
+.chart .tick, .chart .label, .chart .marklabel, .chart .endlabel { font: 11px var(--body); fill: var(--ink-2); }
+.chart .endlabel { fill: var(--ink); }
+.chart .mark { stroke-width: 1.2; }
+.chart .cursor { stroke: var(--accent); stroke-width: 1.5; }
+.chart .cross { stroke: var(--ink-2); stroke-width: 1; }
+.chart .tip { position: absolute; z-index: 2; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.45; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.chart .tip .tx { color: var(--ink-2); }
+.chart .tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.chart .tip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sticks svg { display: block; width: 100%; height: auto; }
+.sticks text { font: 11px var(--body); fill: var(--ink-2); }
+.sticks .stick { cursor: pointer; }
+table.data { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+table.data th, table.data td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.data th { font-weight: 500; color: var(--ink-2); }
+.scroll { overflow-x: auto; }
+details > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.screen details > summary { color: var(--screen-ink-2); }
+
+/* ---- schedule ---- */
+.sched-rows { display: grid; gap: 10px; }
+.srow { display: grid; grid-template-columns: minmax(150px, 1.3fr) repeat(5, minmax(84px, 1fr)) auto; gap: 8px; align-items: end; padding: 10px; border: 1px solid var(--rule); border-radius: 8px; }
+.srow.on { border-color: var(--accent); }
+.srow label.f { display: grid; gap: 2px; font-size: 11.5px; color: var(--ink-2); }
+.srow input[type="text"], .srow select { width: 100%; }
+.srow input[aria-invalid="true"] { border-color: #d6332f; }
+@media (max-width: 860px) { .srow { grid-template-columns: 1fr 1fr; } .srow .name { grid-column: 1 / -1; } }
+.inline { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.inline label.f { display: grid; gap: 2px; font-size: 11.5px; color: var(--ink-2); }
+.inline input[type="text"] { width: 96px; }
+#scrub { flex: 1 1 220px; }
+#specmap { width: 100%; height: 240px; display: block; background: var(--screen); border-radius: 6px; cursor: pointer; }
+.maphost { position: relative; }
+#tipmap { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+pre { margin: 0; font: 12px/1.45 var(--mono); background: var(--screen); color: var(--screen-ink); padding: 12px; border-radius: 8px; overflow-x: auto; max-height: 320px; }
+ul.limits { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--ink-2); font-size: 13.5px; max-width: 80ch; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div>
+      <h1>Plasma box explorer</h1>
+      <p class="lede">A 2 cm box of gas with a source on the bottom wall and a powered plate on the right. The 3D fluid solver runs live in this page; change a control and the plasma answers.</p>
+    </div>
+    <p class="warn" role="note"><b>Stand-in numbers.</b> Every value here is a placeholder. This is not the lab's plasma and not a model of the CNT plume. Do not quote it.</p>
+  </header>
+
+  <main class="bench">
+   <div class="maincol">
+    <section class="screen" aria-label="Plasma view">
+      <div class="bar">
+        <div class="seg" role="radiogroup" aria-label="View">
+          <input type="radio" name="view" id="v3" value="3d" checked><label for="v3">3D</label>
+          <input type="radio" name="view" id="v2" value="2d"><label for="v2">2D slice</label>
+          <input type="radio" name="view" id="v1" value="1d"><label for="v1">1D line</label>
+        </div>
+        <label id="fieldWrap">Show
+          <select id="field">
+            <option value="ne">Electron density</option><option value="ni">Ion density</option><option value="nm">Metastable density</option>
+            <option value="phi">Potential</option><option value="E">Electric field</option><option value="rho">Net charge</option><option value="src">Ionization rate</option>
+          </select></label>
+        <span id="opt3" class="lab">
+          <label>Look <select id="look"><option value="volume">Glow</option><option value="surface">Surface</option></select></label>
+          <label><span id="lookLabel">Density</span> <input type="range" id="lookAmt" min="0" max="100" value="60" style="width:110px"></label>
+        </span>
+        <span id="opt2" class="lab" hidden>
+          <label>Cut across <select id="normal"><option value="0">x</option><option value="1">y</option><option value="2">z</option></select></label>
+          <label>at <input type="range" id="sliceIdx" min="0" max="23" value="12" style="width:110px"> <output id="sliceOut" class="num"></output></label>
+        </span>
+        <span id="opt1" class="lab" hidden>
+          <label>Line along <select id="axis"><option value="0">x</option><option value="1">y</option><option value="2">z</option></select> through the probe</label>
+        </span>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="c3" tabindex="0" aria-label="3D view of the plasma. Drag to turn, pinch or use the plus and minus buttons to zoom, click to move the probe."></canvas>
+        <div id="labels"></div>
+        <div class="cbar" id="cbar"><span id="cbarName"></span><div class="grad" id="cbarGrad"></div><div class="ends"><span id="cbarLo"></span><span id="cbarHi"></span></div></div>
+        <div class="zoom" id="zoom"><button type="button" id="zin" aria-label="Zoom in">+</button><button type="button" id="zout" aria-label="Zoom out">−</button></div>
+        <div class="hint3" id="hint3">Drag to turn. Click the plasma to move the probe.</div>
+        <canvas id="c2" hidden aria-label="2D slice through the probe. Click to move the probe."></canvas>
+        <div id="tip2" hidden></div>
+        <div id="oned" hidden>
+          <div id="ch1a"></div><div id="ch1b"></div><div id="ch1c"></div>
+          <details><summary>Table of values along the line</summary><div class="scroll"><table class="data" id="tab1"></table></div></details>
+        </div>
+        <div class="notice" id="notice"><b>Starting the solver…</b><span>The model is compiled to WebAssembly and runs in your browser.</span></div>
+      </div>
+      <div id="banner" hidden></div>
+      <div class="status">
+        <div class="transport">
+          <button type="button" class="primary" id="run">Run</button>
+          <button type="button" id="step">Step</button>
+          <button type="button" id="reset">Reset plasma</button>
+        </div>
+        <div class="readouts" id="readouts"></div>
+      </div>
+    </section>
+
+  <div class="tabs" role="tablist" aria-label="Details" id="tabs">
+    <button type="button" role="tab" data-tab="probe" aria-selected="true">At the probe</button>
+    <button type="button" role="tab" data-tab="record" aria-selected="false">Schedule and recording</button>
+    <button type="button" role="tab" data-tab="notes" aria-selected="false">Limits and config</button>
+  </div>
+
+  <section class="panel" id="tab-probe" role="tabpanel">
+    <p>What the gas, the electrons and the atoms' energy levels are doing at the probe point (the white marker in the views). <span id="probeWhere" class="num"></span></p>
+    <div class="card"><dl class="facts" id="facts"></dl></div>
+    <div class="cards">
+      <div class="card"><h3>Electron energies</h3>
+        <p>Share of electrons at each energy. The model assumes the Maxwellian curve at the electron temperature, which is the same everywhere in the box, so this curve moves only with that slider. Only the far tail can excite or ionize.</p>
+        <div id="chEedf"></div><p id="eedfNote"></p></div>
+      <div class="card"><h3>Particle speeds</h3>
+        <p>Thermal speeds of the heavy particles (300 K) and of the electrons, with the drift speeds the local field adds at the probe.</p>
+        <div id="chSpeed"></div><p id="speedNote"></p></div>
+      <div class="card"><h3>Energy levels and light</h3>
+        <p>Levels of the atom against the electron temperature, and the lines it emits. Stick height is the relative brightness at the probe if each line scaled as exp(−upper level ÷ electron temperature); transition strengths are not in the model. Click a line to trace it in the recording.</p>
+        <div class="sticks" id="levels"></div><div class="sticks" id="sticks"></div><p id="levelNote"></p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-record" role="tabpanel" hidden>
+    <div class="card">
+      <h3>Schedule</h3>
+      <p>Let a control follow a shape in time instead of its slider. The solver takes each scheduled value in small steps (1 V, 1 % of pressure, 0.01 eV, 2 % of source strength), not continuously. Gas and grid cannot be scheduled because they restart the plasma.</p>
+      <div class="sched-rows" id="schedRows"></div>
+      <div class="inline">
+        <label class="f">From t₀ (ms)<input type="text" id="w0" inputmode="decimal" value="0"></label>
+        <label class="f">To t₁ (ms)<input type="text" id="w1" inputmode="decimal" value="2"></label>
+        <button type="button" class="primary" id="runWin">Run from t₀ to t₁</button>
+        <span class="small" id="winNote">Plays the schedule over this stretch of plasma time, records it, then pauses. Starts from the current plasma if its clock is before t₀; otherwise restarts from t = 0.</span>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Recording</h3>
+      <div class="inline">
+        <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Scrub through the recording">
+        <output id="scrubOut" class="num"></output>
+        <button type="button" id="live">Back to live</button>
+        <button type="button" id="clearRec">Clear recording</button>
+      </div>
+      <p id="recNote">While the plasma runs, each snapshot stores the time, the control values, the probe, the plate current, every line's brightness, the 1D lines and the 2D slice through the probe (the last 400 snapshots). Scrubbing replays those in the 1D and 2D views; the 3D view is live only.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><h3>Controls against time</h3><p id="ctlNote"></p><div id="chCtl"></div></div>
+      <div class="card"><h3>Probe densities against time</h3><div id="chDens"></div></div>
+      <div class="card"><h3>Plate current and ion dose</h3><p>Current into the right-hand plate, and the ions it has collected per cm² since the clock started (the number that matters for doping a surface placed there).</p><div id="chCur"></div><div id="chDose"></div></div>
+      <div class="card"><h3>Spectrum against time</h3>
+        <p>Wavelength across, time running down, brighter where a line is stronger at the probe. Line ratios move only when electron temperature is scheduled, because it is a single number; the other controls raise and lower all lines together. Stand-in numbers, not a calibrated spectrometer prediction.</p>
+        <div class="maphost"><canvas id="specmap"></canvas><div id="tipmap" hidden></div></div>
+        <div id="chTrace"></div></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-notes" role="tabpanel" hidden>
+    <div class="cards">
+      <div class="card"><h3>What this model leaves out</h3>
+        <ul class="limits">
+          <li>Electron temperature is one fixed number. There is no electron energy equation, so nothing slows ionization once it outruns the losses; the page pauses and says so when that happens.</li>
+          <li>Field ionization is capped where the grid is too coarse for the avalanche (the screen shows how many cells). There is no secondary emission, so no self-sustained discharge and no real breakdown voltage.</li>
+          <li>The sheath is not resolved: one cell is many Debye lengths wide (see the probe numbers).</li>
+          <li>A membrane in front of the source is two numbers (transmission and reach), not a model of electron scattering in SiN<sub>x</sub>.</li>
+          <li>Only the argon transport and rate numbers come from the project's stand-in config. The other gases use textbook-style values typed from memory and argon's rate fits rescaled by threshold. Check every one before use (plasma3d/viewer/gases.js).</li>
+          <li>Emission lines carry no transition strengths; brightness is relative.</li>
+          <li>The solver is the same C++ code the checks verify (plasma3d/tests), compiled for the browser. Verified against known answers; not validated against an experiment.</li>
+        </ul></div>
+      <div class="card"><h3>Config for the native program</h3>
+        <p>Exactly what is loaded in the solver at the instant shown (live, or the frame under the scrub bar). Save it as a .cfg file and run <span class="num">plasma3d file.cfg</span>.</p>
+        <div class="inline"><button type="button" id="copyCfg">Copy config</button><span class="small" id="copyNote"></span></div>
+        <pre id="cfg" tabindex="0"></pre></div>
+    </div>
+  </section>
+   </div>
+
+    <aside class="controls" aria-label="Controls">
+      <div class="group">
+        <h2>Gas and plate</h2>
+        <div class="ctl"><div class="row"><label>Gas</label><output id="gasOut"></output></div>
+          <div class="seg gas" role="radiogroup" aria-label="Gas">
+            <input type="radio" name="gas" id="gHe" value="He"><label for="gHe">He</label>
+            <input type="radio" name="gas" id="gNe" value="Ne"><label for="gNe">Ne</label>
+            <input type="radio" name="gas" id="gAr" value="Ar" checked><label for="gAr">Ar</label>
+            <input type="radio" name="gas" id="gKr" value="Kr"><label for="gKr">Kr</label>
+            <input type="radio" name="gas" id="gXe" value="Xe"><label for="gXe">Xe</label>
+          </div><small>Changing the gas restarts the plasma.</small></div>
+        <div class="ctl"><div class="row"><label for="V">Plate voltage</label><output id="VOut"></output></div>
+          <input type="range" id="V" min="-500" max="500" step="5" value="0"><small id="VNote">On the right-hand wall (x = 20 mm). The other walls are grounded.</small></div>
+        <div class="ctl"><div class="row"><label for="p">Pressure</label><output id="pOut"></output></div>
+          <input type="range" id="p" min="0" max="100" step="0.5" value="43.5"><small id="pNote">Mobilities scale as 1/pressure.</small></div>
+        <div class="ctl"><div class="row"><label for="Te">Electron temperature</label><output id="TeOut"></output></div>
+          <input type="range" id="Te" min="0.5" max="3" step="0.05" value="1"><small id="TeNote">One number for the whole box (no energy equation yet).</small></div>
+        <label class="check"><input type="checkbox" id="townsend"><span>Field ionization (Townsend). <span class="small">Electrons gain pairs in strong field. No secondary emission, so no self-sustained discharge.</span></span></label>
+      </div>
+      <div class="group">
+        <h2>Source and SiN<sub>x</sub> window</h2>
+        <div class="ctl"><div class="row"><label for="S0">Source strength</label><output id="S0Out"></output></div>
+          <input type="range" id="S0" min="0" max="100" step="0.5" value="50"><small id="S0Note">Electron-ion pairs made per m³ per second at the entry spot.</small></div>
+        <div class="ctl"><div class="row"><label for="reach">Plume reach</label><output id="reachOut"></output></div>
+          <input type="range" id="reach" min="1" max="15" step="0.5" value="5"><small>How far the source reaches into the gas before it has faded to 37 %.</small></div>
+        <div class="ctl"><div class="row"><label for="window">Window transmission</label><output id="windowOut"></output></div>
+          <input type="range" id="window" min="5" max="100" step="5" value="100"><small>Share of the source that gets through a membrane in front of it. 100 % means no membrane. The model knows a membrane only through this number and the reach; both wait for measured values.</small></div>
+      </div>
+      <div class="group">
+        <h2>Box and solver</h2>
+        <div class="ctl"><label for="geometry">Walls</label>
+          <select id="geometry"><option value="box">Grounded box, plate on the right</option><option value="plates">Two plates, mirror sides</option></select></div>
+        <div class="two">
+          <div class="ctl"><label for="grid">Grid</label><select id="grid"><option value="16">16³ (fast)</option><option value="24" selected>24³</option><option value="32">32³ (slow)</option></select></div>
+          <div class="ctl"><label for="dt">Time step</label><select id="dt"><option value="1e-6">1 µs</option><option value="1e-5" selected>10 µs</option><option value="5e-5">50 µs</option></select></div>
+        </div>
+        <button type="button" id="standin">Back to the stand-in case</button>
+      </div>
+    </aside>
+  </main>
+
+</div>
+<script src="gases.js"></script>
+<script src="model.js"></script>
+<script src="charts.js"></script>
+<script src="view3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
